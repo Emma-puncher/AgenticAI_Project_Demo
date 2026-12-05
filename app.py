@@ -150,7 +150,7 @@ def build_dot(executed, waiting, next_nodes, done):
            f'node [{font}, fontsize=14, shape=box, style="rounded,filled", fillcolor="#FFFFFF", margin="0.12,0.05"];',
            f'edge [{font}, color="#9E9E9E", arrowsize=0.7];']
     for n, label in ((START, "START"), (END, "END")):
-        out.append(f'{q(n)} [label="{label}", shape=circle, fillcolor="#424242", fontcolor="white", style=filled];')
+        out.append(f'{q(n)} [label="{label}", shape=circle, width=0.4, height=0.4, fixedsize=true, fontsize=8, margin=0, fillcolor="#424242", fontcolor="white", style=filled];')
     for n in names:
         label = n + ("\\n〔interrupt〕" if _can_interrupt(n) else "")
         fill, pen, style = "#FFFFFF", "1", "rounded,filled"
@@ -301,7 +301,7 @@ def _badge(text, color, dark=False):
 
 
 def render_state(snap):
-    st.subheader("State／audit_log")
+    st.subheader("State")
     v = snap.values
     keys = ["consent", "intent", "risk_flag", "route_reason", "completeness", "scope", "retry_counts",
             "a2a_task", "final_status"]
@@ -337,7 +337,8 @@ def render_report(snap, done):
         return
     st.divider()
     st.header("報告")
-    st.warning("本報告所有銀行報價均為**示範資料**，並非真實銀行利率；系統不核貸、不代為送件。")
+    if v.get("report"):
+        st.warning("本報告所有銀行報價均為**示範資料**，並非真實銀行利率；系統不核貸、不代為送件。")
     if status == "stopped":
         st.error(f"🛑 **流程已停止，未推薦任何方案。** 停止原因：{v.get('route_reason') or '重試次數超過上限'}")
         if v.get("report"):

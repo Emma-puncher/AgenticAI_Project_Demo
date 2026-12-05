@@ -483,7 +483,14 @@ def _build_report(state):
             seen.add(s["bank"])
             sources.append(f"- {s['bank']}（{s['confidence']}）：{CONFIDENCE_LABEL[s['confidence']]}。來源 [{s['source_url']}]({s['source_url']})，"
                            f"查詢日 {s['query_date']}，報價有效至 {s['valid_until']}（示範資料）")
+    excluded = (state.get("a2a_task") or {}).get("excluded") or []
+    ex_lines = []
+    for e in excluded:   # 初篩排除：資料來自 A2A 回應（a2a_task.excluded），不寫在模板
+        lo, hi = float(e["apr_range"]["low"]) * 100, float(e["apr_range"]["high"]) * 100
+        apr = f"{lo:g}%" if lo == hi else f"{lo:g}%–{hi:g}%"
+        ex_lines.append(f"- {e['bank']}（{e['confidence']}）：APR {apr}；{e['reason']}（{e.get('data_label', '示範資料')}）")
     vals = {"baseline_monthly": f"{base['monthly_payment']:,}", "baseline_total": f"{base['total_cost']:,}",
+            "excluded_section": _render("excluded", {"excluded_lines": "\n".join(ex_lines)}) if ex_lines else "",
             "fee": f"{sc['fee']:,}",
             "break_even_lines": "\n".join(f"- {t} 期：{r['break_even_apr_pct']}%" for t, r in sc["break_even"].items() if r["break_even_apr_pct"]),
             "comparison_table": table, "tradeoff_notes": "\n".join(_tradeoff_note(s) for s in ordered if s["verdict"] == "需取捨"),

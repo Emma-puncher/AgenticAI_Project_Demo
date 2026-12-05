@@ -15,6 +15,8 @@
 
 {{tradeoff_notes}}
 
+{{excluded_section}}
+
 #### 資料來源與 confidence
 {{sources}}
 
@@ -23,6 +25,10 @@
 
 #### 免責聲明
 本報告僅供決策參考，不構成核貸承諾或任何金融建議；實際利率與核貸結果以銀行審核為準；本系統不代為送件。
+
+<!-- excluded -->
+#### 初篩排除（未進入重算，示範資料）
+{{excluded_lines}}
 
 <!-- analysis -->
 ### 財務分析報告（示範）

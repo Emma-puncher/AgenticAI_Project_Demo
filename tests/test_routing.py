@@ -720,3 +720,59 @@ def test_report_source_urls_are_standalone_links_and_headings_are_small():
     assert "#### 免責聲明" in md and g.check_disclosure(md)["passed"]
     tpl = (g.FIXTURES / "report_template.md").read_text(encoding="utf-8")
     assert "\n# " not in tpl and "\n## " not in tpl and not tpl.startswith("# ")
+
+
+# ---------------------------------------------------------------- 初篩排除段落、介面微調
+def test_report_lists_screened_out_banks_from_a2a_task():
+    s = _case1_state()
+    md = s["report"]["markdown"]
+    ex = s["a2a_task"]["excluded"][0]
+    assert "#### 初篩排除" in md and "示範資料" in md.split("#### 初篩排除")[1].split("####")[0]
+    seg = md.split("#### 初篩排除")[1].split("####")[0]
+    assert ex["bank"] in seg and "9.5%" in seg and ex["confidence"] in seg and ex["reason"] in seg
+    tpl = (g.FIXTURES / "report_template.md").read_text(encoding="utf-8")
+    assert ex["bank"] not in tpl and ex["reason"] not in tpl           # 內容來自 a2a_task，不寫死在模板
+    assert s["validation"]["passed"] and s["compliance"]["passed"]     # 新段落不影響驗證與合規
+
+
+def test_report_has_no_screened_out_section_when_nothing_excluded():
+    s = _case1_state()
+    s["a2a_task"] = {**s["a2a_task"], "excluded": []}
+    md = g._build_report(s)["markdown"]
+    assert "初篩排除" not in md and g.check_disclosure(md)["passed"] and g.check_wording(md)["passed"]
+
+
+def _drive_app(case):
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(g.FIXTURES.parent / "app.py"), default_timeout=120).run()
+    if case != "case1":
+        at.selectbox[0].select(case).run()
+    btn = lambda label: next(b for b in at.button if b.label.startswith(label))
+    for _ in range(80):
+        w = [x for x in at.warning if "等待使用者輸入" in x.value]
+        if w:
+            node = w[0].value.split("`")[1]
+            label = {"consent": "同意，不保存偏好", "agent4_a2a_client": "上班族", "user_confirm": "確認"}.get(node, "使用腳本回覆")
+            btn(label).click().run()
+        elif btn("下一步").disabled:
+            break
+        else:
+            btn("下一步").click().run()
+    return at
+
+
+def test_app_demo_data_warning_only_when_a_report_exists():
+    stopped = _drive_app("case3")                 # 判斷點 B 停止，沒有報告
+    assert not any("示範資料" in w.value and "並非真實銀行利率" in w.value for w in stopped.warning)
+    assert any("流程已停止" in e.value for e in stopped.error)
+    full = _drive_app("case1")
+    assert any("並非真實銀行利率" in w.value for w in full.warning)
+
+
+def test_app_titles_and_small_start_end_nodes():
+    at = _drive_app("case3")
+    assert "State" in [h.value for h in at.subheader] and "State／audit_log" not in [h.value for h in at.subheader]
+    dot = at.get("graphviz_chart")[0].proto.spec
+    for label in ("START", "END"):
+        line = next(l for l in dot.splitlines() if f'label="{label}"' in l)
+        assert "fixedsize=true" in line and "width=0.4" in line
