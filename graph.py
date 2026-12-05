@@ -103,6 +103,8 @@ def check_disclosure(text) -> dict:
 def normalize_occupation(text: str) -> str:
     """把使用者自由輸入對應到固定類別；無法判斷 → 其他。只有類別會進入 A2A 訊息。"""
     t = str(text or "").strip()
+    if any(n in t for n in ("不是", "非", "沒")):      # 含否定詞：無法確定類別，一律歸為其他
+        return "其他"
     if any(k in t for k in ("自營", "老闆", "創業", "個體", "自己開")):
         return "自營業"
     if any(k in t for k in ("上班族", "職員", "員工", "受僱", "正職", "白領")):
@@ -163,7 +165,7 @@ def _play(entries, vals):
         internal = e["channel"] == "internal"
         log_a2a(e["direction"], body, CH_INTERNAL if internal else CH_MAIN, e.get("note"))
         if not internal:
-            task = body["result"]["task"]
+            task = (body.get("result") or body)["task"]      # JSON-RPC 回應是 result.task；狀態快照是 task
     return task
 
 
@@ -195,7 +197,7 @@ _FORMAT = {   # 欄位 → 提問時說明的正確格式
     "monthly_income": "大於 0 的數字，單位：元",
     "purpose": "不可空白，例如：債務整合",
     "principal": "大於 0 的數字，單位：元",
-    "monthly_payment": "大於 0 的數字，單位：元",
+    "monthly_payment": "大於 0 的數字，單位：元；需高於每月利息（餘額 × 年利率 ÷ 12）",
     "apr": "百分比，例如 15 或 15%，範圍 0–100",
     "term": "1–360 的整數",
     "employment_years": "0–50 年，可含小數",
@@ -258,6 +260,16 @@ def _parse_answer(key, text):
     return True, int(v) if v == v.to_integral_value() else float(v)
 
 
+def _payment_problem(debt):
+    """卡債（固定月付）的月付必須高於每月利息，否則永遠還不完（calc 會丟 ValueError）。回傳說明或 None。"""
+    if not all(k in debt for k in ("principal", "apr", "monthly_payment")):
+        return None
+    interest = Decimal(str(debt["principal"])) * Decimal(str(debt["apr"])) / 12
+    if Decimal(str(debt["monthly_payment"])) <= interest:
+        return f"每月繳款需高於每月利息（餘額 × 年利率 ÷ 12，約 {interest:,.2f} 元）"
+    return None
+
+
 def _apply_answer(profile, debts, key, value):
     if key.startswith("debts."):
         _, i, f = key.split(".")
@@ -283,6 +295,11 @@ def agent1_interview(state):
             ans = interrupt({"node": "agent1_interview", "kind": "field", "field": key, "question": q})
             ok, value = _parse_answer(key, ans)
             msgs = [{"role": "assistant", "text": q}, {"role": "user", "text": str(ans)}]
+            if ok and key.startswith("debts."):          # 餘額、利率、月付互相牽制，不論填答順序都要檢查
+                trial = [dict(d) for d in debts]
+                _apply_answer(profile, trial, key, value)
+                problem = _payment_problem(trial[int(key.split(".")[1])])
+                ok, value = (False, problem) if problem else (True, value)
             if ok:
                 _apply_answer(profile, debts, key, value)
             else:   # 無法解析：不寫入，欄位仍缺漏，由自我迴圈重問

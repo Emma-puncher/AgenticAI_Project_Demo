@@ -22,6 +22,11 @@ def a2a(entries=None):
     return [e for e in plog.LOG if e["kind"] == "A2A"]
 
 
+def task_of(body):
+    """JSON-RPC 回應是 result.task；狀態快照是 task。"""
+    return (body.get("result") or body).get("task")
+
+
 # ------------------------------------------------------------------ 路由函式：每條分支
 def test_route_consent():
     assert g.route_after_consent({"consent": {"processing": True}}) == "intent_router"
@@ -129,9 +134,36 @@ def test_case3_dbr_over_limit():
     assert "22.50" in s["route_reason"]            # 原因由 agent2_analysis 寫入
 
 
-def test_step_mode_gives_same_path():
-    s = g.run_scripted(g.build_graph(step=True), "case1")
-    assert order(s)[-1] == "user_confirm" and "agent4_a2a_client" in order(s)
+KEY_FIELDS = ["consent", "intent", "risk_flag", "route_reason", "retry_counts", "user_profile", "debts", "completeness",
+              "scope", "assessment", "scenario_result", "a2a_task", "product_candidates", "product_simulations",
+              "report", "validation", "compliance", "final_status", "messages"]
+
+
+def _audit_view(s):
+    return [(e["node"], e["event"], e["result"], e["reason"], e["tools"]) for e in s["audit_log"]]
+
+
+def test_step_mode_matches_normal_mode_exactly():
+    normal = g.run_scripted(g.build_graph(), "case1", thread_id="n")
+    plog.reset()
+    graph, cfg, pauses = g.build_graph(step=True), {"configurable": {"thread_id": "s"}}, 0
+    graph.invoke(g.initial_state("case1"), cfg)
+    while True:                                   # 與 run_scripted 相同的腳本，但計算「節點之間的暫停」次數
+        snap = graph.get_state(cfg)
+        if not snap.next:
+            step = snap.values
+            break
+        pend = [i for t in snap.tasks for i in t.interrupts]
+        if pend:
+            graph.invoke(Command(resume=g.script_reply("case1", pend[0].value)), cfg)
+        else:
+            pauses += 1
+            graph.invoke(None, cfg)
+    assert order(step) == order(normal) and len(order(step)) == 13          # 完整節點順序一致
+    assert _audit_view(step) == _audit_view(normal)                         # 每節點稽核摘要一致
+    for k in KEY_FIELDS:
+        assert step[k] == normal[k], k
+    assert pauses >= 8                              # step 模式確實在節點之間停下來（不是一口氣跑完）
 
 
 def test_decline_consent_goes_to_refer():
@@ -174,7 +206,7 @@ def test_client_writes_nothing_before_interrupt_and_replies_with_same_task():
     assert "職業類別" in payload["question"]
     n = len(plog.LOG)
     assert a2a()[-1]["direction"] == "Agent 4 → 主系統"        # 暫停時最後一筆仍是 submit 寫入的 INPUT_REQUIRED
-    assert a2a()[-1]["body"]["result"]["task"]["status"]["state"] == "TASK_STATE_INPUT_REQUIRED"
+    assert task_of(a2a()[-1]["body"])["status"]["state"] == "TASK_STATE_INPUT_REQUIRED"
     graph.invoke(Command(resume="上班族"), cfg)
     assert len(plog.LOG) > n
     task = graph.get_state(cfg).values["a2a_task"]
@@ -189,21 +221,22 @@ def test_log_order_after_resume():
     g.run_scripted(g.build_graph(), "case1")
     tail = [e["direction"] for e in a2a()][-4:]
     assert tail == ["主系統 → Agent 4（補件）", "Agent 4 → 銀行 B（轉送補件）", "銀行 B → Agent 4", "Agent 4 → 主系統"]
-    last = a2a()[-1]["body"]["result"]["task"]
+    last = task_of(a2a()[-1]["body"])
     assert last["status"]["state"] == "TASK_STATE_COMPLETED" and last["artifacts"]
     assert [e["channel"] for e in a2a()[-3:-1]] == [plog.CH_INTERNAL, plog.CH_INTERNAL]
 
 
 def test_log_task_states_use_full_prefix():
     g.run_scripted(g.build_graph(), "case1")
-    states = [e["body"]["result"]["task"]["status"]["state"] for e in a2a() if "result" in e["body"]]
+    states = [task_of(e["body"])["status"]["state"] for e in a2a() if task_of(e["body"])]
     assert states and all(s.startswith("TASK_STATE_") for s in states)
     assert "TASK_STATE_INPUT_REQUIRED" in states and "TASK_STATE_COMPLETED" in states
 
 
 @pytest.mark.parametrize("text,want", [
     ("上班族", "上班族"), ("我是公司職員", "上班族"), ("自營業", "自營業"), ("我自己開店當老闆", "自營業"),
-    ("學生", "其他"), ("asdfgh", "其他"), ("", "其他"), ("   ", "其他")])
+    ("學生", "其他"), ("asdfgh", "其他"), ("", "其他"), ("   ", "其他"),
+    ("我不是上班族", "其他"), ("非自營業", "其他"), ("不是自營，是上班族", "其他"), ("沒有工作", "其他"), ("我沒在上班", "其他")])
 def test_normalize_occupation(text, want):
     assert g.normalize_occupation(text) == want
 
@@ -529,3 +562,150 @@ def test_user_confirm_whitelist(reply, status):
     assert s["audit_log"][-1]["result"] == f"final_status={status}"
     if status == "not_confirmed":
         assert "不標示為已交付" in s["messages"][-1]["text"]
+
+
+# ------------------------------------------------------------------ 卡債月付必須高於每月利息（餘額、利率、月付的填答順序都要擋）
+def test_payment_problem_boundary():
+    d = {"principal": 120000, "apr": "0.15"}                        # 每月利息 1,500
+    assert g._payment_problem({**d, "monthly_payment": 1500}) is not None      # 等於利息：還不完
+    assert g._payment_problem({**d, "monthly_payment": 1499.99}) is not None
+    assert g._payment_problem({**d, "monthly_payment": 1500.01}) is None
+    assert g._payment_problem({"principal": 1, "monthly_payment": 1}) is None  # 資料還不齊時不檢查
+    assert "1,500.00" in g._payment_problem({**d, "monthly_payment": 1000})
+
+
+def test_unpayable_card_payment_is_rejected_and_asked_again():
+    st = g.initial_state("case1")
+    del st["debts"][0]["monthly_payment"]
+    s, seen = run_with("case1", st, {"debts.0.monthly_payment": ["1500", "1000", "5000"]})
+    assert [r for k, r in seen if k == "debts.0.monthly_payment"] == ["1500", "1000", "5000"]
+    assert s["debts"][0]["monthly_payment"] == 5000 and s["final_status"] == "confirmed"
+    assert sum("每月繳款需高於每月利息" in m["text"] for m in s["messages"]) == 2
+
+
+def test_payment_check_when_payment_is_known_and_principal_apr_answered_later():
+    st = g.initial_state("case1")
+    del st["debts"][0]["principal"], st["debts"][0]["apr"]
+    st["debts"][0]["monthly_payment"] = 1500
+    s, seen = run_with("case1", st, {"debts.0.principal": ["120000"], "debts.0.apr": ["15", "15%", "10"]})
+    assert [r for k, r in seen if k == "debts.0.apr"] == ["15", "15%", "10"]    # 15% 使每月利息 = 月付 → 擋下
+    assert s["debts"][0]["apr"] == "0.1" and s["final_status"] == "confirmed"
+    st = g.initial_state("case1")
+    del st["debts"][0]["principal"]
+    st["debts"][0]["monthly_payment"] = 1500
+    s, seen = run_with("case1", st, {"debts.0.principal": ["120000", "100000"]})
+    assert s["debts"][0]["principal"] == 100000
+
+
+def test_payment_question_states_the_rule():
+    q = dict(g._missing({}, [{"name": "卡債 A", "type": "card"}]))
+    assert "高於每月利息" in q["debts.0.monthly_payment"]
+
+
+# ------------------------------------------------------------------ A2A 日誌格式：每個 channel 內一個請求 id 最多一筆回應；快照不是 JSON-RPC
+SNAPSHOT_NOTE = "任務狀態快照（模擬，省略實際取得更新的方式，非 JSON-RPC 回應）"
+
+
+def test_one_response_per_request_id_within_each_channel():
+    g.run_scripted(g.build_graph(), "case1")
+    for ch in (plog.CH_MAIN, plog.CH_INTERNAL):
+        bodies = [e["body"] for e in a2a() if e["channel"] == ch]
+        req = [b["id"] for b in bodies if "method" in b]
+        resp = [b["id"] for b in bodies if "result" in b]
+        assert len(req) == len(set(req)) and len(resp) == len(set(resp))     # 一個 id 最多一筆回應
+        assert set(resp) <= set(req)                                         # 每筆回應都對得到請求
+
+
+def test_status_snapshots_are_not_json_rpc_responses():
+    g.run_scripted(g.build_graph(), "case1")
+    snaps = [e for e in a2a() if e["note"] == SNAPSHOT_NOTE]
+    assert [task_of(e["body"])["status"]["state"] for e in snaps] == ["TASK_STATE_WORKING", "TASK_STATE_INPUT_REQUIRED"]
+    for e in snaps:
+        assert list(e["body"]) == ["task"]                                   # 不含 jsonrpc／id
+    first = next(e for e in a2a() if e["direction"] == "Agent 4 → 主系統")
+    assert task_of(first["body"])["status"]["state"] == "TASK_STATE_SUBMITTED" and first["body"]["id"] == 1
+    iq = task_of(snaps[-1]["body"])["status"]["message"]
+    assert iq["role"] == "ROLE_AGENT" and "職業類別" in iq["parts"][0]["text"]
+
+
+def test_main_channel_ids_pair_submit_and_resume():
+    g.run_scripted(g.build_graph(), "case1")
+    main = [e["body"] for e in a2a() if e["channel"] == plog.CH_MAIN]
+    assert [(b["id"], "method" in b) for b in main if "id" in b] == [(1, True), (1, False), (2, True), (2, False)]
+
+
+# ------------------------------------------------------------------ 階段 3：log 格式、級距、報告數字來源
+def test_mcp_log_format_is_final():
+    g.run_scripted(g.build_graph(), "case1")
+    mcp = [e for e in plog.LOG if e["kind"] == "MCP"]
+    assert [e["request"]["id"] for e in mcp] == list(range(1, len(mcp) + 1))
+    for e in mcp:
+        assert e["request"]["jsonrpc"] == e["response"]["jsonrpc"] == "2.0"
+        assert e["request"]["id"] == e["response"]["id"] and e["request"]["method"] == "tools/call"
+        assert e["request"]["params"]["name"] == e["tool"]
+        res = e["response"]["result"]
+        assert res["isError"] is False and json.loads(res["content"][0]["text"]) == res["structuredContent"]
+        if e["server"] == "loan-calc-server":
+            assert res["structuredContent"]["calc_version"] == g.calc.CALC_VERSION
+
+
+def _walk_keys(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield k
+            yield from _walk_keys(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _walk_keys(v)
+
+
+def _find(o, key):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == key:
+                yield v
+            yield from _find(v, key)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _find(v, key)
+
+
+def test_a2a_messages_carry_only_bands():
+    s = g.run_scripted(g.build_graph(), "case1")
+    bodies = [e["body"] for e in a2a()]
+    forbidden = {"monthly_income", "income", "employment_years", "debts", "principal", "customer_name", "user_name", "id_number", "purpose",
+                 "user_profile", "assessment", "dbr", "姓名", "身分證"}
+    assert not forbidden & set(_walk_keys(bodies))
+    bands = [b for b in _find(bodies, "profile_band")]
+    assert len(bands) == 3                                          # 主系統→Agent 4，Agent 4→銀行 A、B
+    for b in bands:
+        assert set(b) == {"income_band", "dbr_band", "employment_years_band", "late_payment_12m"}
+        assert b == {"income_band": "40k-60k", "dbr_band": "5-10x", "employment_years_band": "3-5y", "late_payment_12m": False}
+    dump = json.dumps(bodies, ensure_ascii=False)
+    for raw in ("52000", "8.65", "120000", "80000", "250000", "16334", "516877"):
+        assert raw not in dump
+    first_resume = next(i for i, e in enumerate(a2a()) if e["direction"] == "主系統 → Agent 4（補件）")
+    assert "occupation_category" not in json.dumps(bodies[:first_resume])      # 補件前不含職業類別
+
+
+def test_report_numbers_follow_calc_when_inputs_change():
+    st = g.initial_state("case1")
+    st["debts"][0]["monthly_payment"] = 6000                      # 改變輸入 → 維持現況與所有比較數字都該跟著變
+    s = g.run_scripted(g.build_graph(), "case1", state=st)
+    md = s["report"]["markdown"]
+    debts = g._calc_debts(s["debts"])                              # 追問補齊後的完整債務
+    base = g.calc.current_status(debts)
+    assert f"{base['monthly_payment']:,}" in md and f"{base['total_cost']:,}" in md
+    assert "16,334" not in md and "516,877" not in md
+    for sim in s["product_simulations"]:
+        v = g.calc.compare_verdict(**sim["params"], debts=debts)
+        assert (sim["verdict"], sim["total_diff"]) == (v["verdict"], v["total_diff"])
+        assert f"{sim['total_cost']:,}" in md
+
+
+def test_all_report_types_pass_compliance_checks():
+    for st in (None, _complete_state(purpose="生活週轉")):
+        s = g.run_scripted(g.build_graph(), "case1", state=st)
+        md = s["report"]["markdown"]
+        assert g.check_wording(md)["passed"] and g.check_disclosure(md)["passed"]
+        assert s["compliance"]["passed"]

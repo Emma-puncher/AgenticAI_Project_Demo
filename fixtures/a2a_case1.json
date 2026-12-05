@@ -23,18 +23,14 @@
     {
       "channel": "main",
       "direction": "Agent 4 → 主系統",
-      "note": "模擬，省略實際取得更新的方式",
+      "note": "任務狀態快照（模擬，省略實際取得更新的方式，非 JSON-RPC 回應）",
       "body": {
-        "jsonrpc": "2.0",
-        "id": "{{rpc_id_submit}}",
-        "result": {
-          "task": {
-            "id": "task-a4-7f3e21",
-            "contextId": "ctx-a4-1b9d44",
-            "status": {
-              "state": "TASK_STATE_WORKING",
-              "timestamp": "2026-12-05T10:00:00Z"
-            }
+        "task": {
+          "id": "task-a4-7f3e21",
+          "contextId": "ctx-a4-1b9d44",
+          "status": {
+            "state": "TASK_STATE_WORKING",
+            "timestamp": "2026-12-05T10:00:00Z"
           }
         }
       }
@@ -169,28 +165,24 @@
     {
       "channel": "main",
       "direction": "Agent 4 → 主系統",
-      "note": "模擬，省略實際取得更新的方式",
+      "note": "任務狀態快照（模擬，省略實際取得更新的方式，非 JSON-RPC 回應）",
       "body": {
-        "jsonrpc": "2.0",
-        "id": "{{rpc_id_submit}}",
-        "result": {
-          "task": {
-            "id": "task-a4-7f3e21",
-            "contextId": "ctx-a4-1b9d44",
-            "status": {
-              "state": "TASK_STATE_INPUT_REQUIRED",
-              "timestamp": "2026-12-05T10:00:00Z",
-              "message": {
-                "messageId": "msg-a4-q1",
-                "role": "ROLE_AGENT",
-                "taskId": "task-a4-7f3e21",
-                "contextId": "ctx-a4-1b9d44",
-                "parts": [
-                  {
-                    "text": "銀行 B 需要補充：職業類別（上班族／自營業／其他）"
-                  }
-                ]
-              }
+        "task": {
+          "id": "task-a4-7f3e21",
+          "contextId": "ctx-a4-1b9d44",
+          "status": {
+            "state": "TASK_STATE_INPUT_REQUIRED",
+            "timestamp": "2026-12-05T10:00:00Z",
+            "message": {
+              "messageId": "msg-a4-q1",
+              "role": "ROLE_AGENT",
+              "taskId": "task-a4-7f3e21",
+              "contextId": "ctx-a4-1b9d44",
+              "parts": [
+                {
+                  "text": "銀行 B 需要補充：職業類別（上班族／自營業／其他）"
+                }
+              ]
             }
           }
         }
