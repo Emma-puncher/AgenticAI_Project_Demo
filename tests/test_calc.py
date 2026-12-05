@@ -122,3 +122,14 @@ def test_amortize_requires_exactly_one_mode():
 def test_payment_too_small_never_pays_off():
     with pytest.raises(ValueError):
         calc.amortize(100000, "0.15", monthly_payment=1000)
+
+
+def test_zero_apr_does_not_break_any_tool():
+    a = calc.amortize(120000, "0", term=24)
+    assert (a["monthly_payment"], a["total_interest"], a["total_cost"]) == (5000, 0, 120000)
+    p = calc.amortize(120000, "0", monthly_payment=5000)
+    assert (p["term"], p["total_repayment"]) == (24, 120000)
+    debts = [{"principal": 100000, "apr": "0", "term": 20}, {"principal": 50000, "apr": "0", "monthly_payment": 2500}]
+    assert calc.current_status(debts)["total_cost"] == 150000
+    assert calc.break_even_apr(150000, 36, 0, debts)["break_even_apr_pct"] == "0.00"   # 零利率舊債、無費用 → 門檻 0%
+    assert calc.compare_verdict(150000, "0", 36, 0, debts)["verdict"] in ("有利", "需取捨", "不建議")

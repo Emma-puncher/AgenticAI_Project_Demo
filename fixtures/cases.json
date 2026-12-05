@@ -1,0 +1,139 @@
+{
+  "case1": {
+    "title": "案例 1：完整流程",
+    "description": "揭露同意 → 訪談追問 → A green → break-even → A2A 詢價（INPUT_REQUIRED）→ 重算 → 報告 → 合規 → 確認",
+    "user_profile": {
+      "monthly_income": 52000,
+      "purpose": "債務整合",
+      "loan_type": "unsecured_personal_loan",
+      "late_payment_12m": false,
+      "goal": "降低每月還款壓力，但不希望總成本增加",
+      "requested_amount": 450000,
+      "term_options": [
+        36,
+        60
+      ],
+      "assumed_origination_fee": 5000
+    },
+    "debts": [
+      {
+        "name": "卡債 A",
+        "type": "card",
+        "principal": 120000,
+        "apr": "0.15",
+        "monthly_payment": 5000
+      },
+      {
+        "name": "卡債 B",
+        "type": "card",
+        "principal": 80000,
+        "apr": "0.12",
+        "monthly_payment": 3500
+      },
+      {
+        "name": "信貸 C",
+        "type": "loan",
+        "principal": 250000,
+        "apr": "0.08"
+      }
+    ],
+    "script": {
+      "consent": "同意，不保存偏好",
+      "fields": {
+        "debts.2.term": "36",
+        "employment_years": "4"
+      },
+      "occupation": "上班族",
+      "adjust": "不調整",
+      "confirm": "確認"
+    }
+  },
+  "case2": {
+    "title": "案例 2：判斷點 A 紅旗",
+    "description": "資金用途為投資 → precheck red → refer_and_stop",
+    "user_profile": {
+      "monthly_income": 52000,
+      "purpose": "投資",
+      "loan_type": "unsecured_personal_loan",
+      "late_payment_12m": false,
+      "goal": "提高投資報酬",
+      "requested_amount": 450000,
+      "term_options": [
+        36,
+        60
+      ],
+      "assumed_origination_fee": 5000,
+      "employment_years": 4
+    },
+    "debts": [
+      {
+        "name": "卡債 A",
+        "type": "card",
+        "principal": 120000,
+        "apr": "0.15",
+        "monthly_payment": 5000
+      },
+      {
+        "name": "卡債 B",
+        "type": "card",
+        "principal": 80000,
+        "apr": "0.12",
+        "monthly_payment": 3500
+      },
+      {
+        "name": "信貸 C",
+        "type": "loan",
+        "principal": 250000,
+        "apr": "0.08",
+        "term": 36
+      }
+    ],
+    "script": {
+      "consent": "同意，不保存偏好"
+    }
+  },
+  "case3": {
+    "title": "案例 3：判斷點 B 超過上限",
+    "description": "月收入 20,000、用途生活週轉 → DBR 22.5 倍超過上限且不符例外 → refer_and_stop",
+    "user_profile": {
+      "monthly_income": 20000,
+      "purpose": "生活週轉",
+      "loan_type": "unsecured_personal_loan",
+      "late_payment_12m": false,
+      "goal": "補足生活週轉金",
+      "requested_amount": 450000,
+      "term_options": [
+        36,
+        60
+      ],
+      "assumed_origination_fee": 5000,
+      "employment_years": 4
+    },
+    "debts": [
+      {
+        "name": "卡債 A",
+        "type": "card",
+        "principal": 120000,
+        "apr": "0.15",
+        "monthly_payment": 5000
+      },
+      {
+        "name": "卡債 B",
+        "type": "card",
+        "principal": 80000,
+        "apr": "0.12",
+        "monthly_payment": 3500
+      },
+      {
+        "name": "信貸 C",
+        "type": "loan",
+        "principal": 250000,
+        "apr": "0.08",
+        "term": 36
+      }
+    ],
+    "script": {
+      "consent": "同意，不保存偏好"
+    }
+  }
+}

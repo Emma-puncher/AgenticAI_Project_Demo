@@ -1,0 +1,356 @@
+{
+  "_說明": "示範資料：Agent 4 與銀行端 Agent 的回應（模擬）。請求由程式在執行期組裝；{{...}} 由程式以 State／calc 的值填入。",
+  "after_submit": [
+    {
+      "channel": "main",
+      "direction": "Agent 4 → 主系統",
+      "note": "returnImmediately：任務建立後立即回傳",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": "{{rpc_id_submit}}",
+        "result": {
+          "task": {
+            "id": "task-a4-7f3e21",
+            "contextId": "ctx-a4-1b9d44",
+            "status": {
+              "state": "TASK_STATE_SUBMITTED",
+              "timestamp": "2026-12-05T10:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    {
+      "channel": "main",
+      "direction": "Agent 4 → 主系統",
+      "note": "模擬，省略實際取得更新的方式",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": "{{rpc_id_submit}}",
+        "result": {
+          "task": {
+            "id": "task-a4-7f3e21",
+            "contextId": "ctx-a4-1b9d44",
+            "status": {
+              "state": "TASK_STATE_WORKING",
+              "timestamp": "2026-12-05T10:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    {
+      "channel": "internal",
+      "direction": "Agent 4 → 銀行 A",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 101,
+        "method": "SendMessage",
+        "params": {
+          "message": {
+            "messageId": "msg-a4-bankA-1",
+            "role": "ROLE_USER",
+            "parts": [
+              {
+                "data": {
+                  "profile_band": "{{profile_band}}",
+                  "loan_amount": "{{loan_amount}}",
+                  "term_options": "{{term_options}}"
+                },
+                "mediaType": "application/json"
+              }
+            ],
+            "metadata": {
+              "skill": "prequalify_quote"
+            }
+          }
+        }
+      }
+    },
+    {
+      "channel": "internal",
+      "direction": "銀行 A → Agent 4",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 101,
+        "result": {
+          "task": {
+            "id": "task-bankA-0c51",
+            "contextId": "ctx-bankA-9a02",
+            "status": {
+              "state": "TASK_STATE_COMPLETED",
+              "timestamp": "2026-12-05T10:00:00Z"
+            },
+            "artifacts": [
+              {
+                "artifactId": "art-quote-A",
+                "name": "prequalify_quote",
+                "parts": [
+                  {
+                    "data": {
+                      "bank": "銀行 A",
+                      "apr_range": {
+                        "low": "0.055",
+                        "high": "0.055"
+                      },
+                      "fees": {
+                        "origination_fee": 5000
+                      },
+                      "eligibility": "likely",
+                      "valid_until": "2027-01-31",
+                      "disclaimer": "預估報價，不構成核貸承諾（示範資料）"
+                    },
+                    "mediaType": "application/json"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "channel": "internal",
+      "direction": "Agent 4 → 銀行 B",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 102,
+        "method": "SendMessage",
+        "params": {
+          "message": {
+            "messageId": "msg-a4-bankB-1",
+            "role": "ROLE_USER",
+            "parts": [
+              {
+                "data": {
+                  "profile_band": "{{profile_band}}",
+                  "loan_amount": "{{loan_amount}}",
+                  "term_options": "{{term_options}}"
+                },
+                "mediaType": "application/json"
+              }
+            ],
+            "metadata": {
+              "skill": "prequalify_quote"
+            }
+          }
+        }
+      }
+    },
+    {
+      "channel": "internal",
+      "direction": "銀行 B → Agent 4",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 102,
+        "result": {
+          "task": {
+            "id": "task-bankB-5d18",
+            "contextId": "ctx-bankB-3e77",
+            "status": {
+              "state": "TASK_STATE_INPUT_REQUIRED",
+              "timestamp": "2026-12-05T10:00:00Z",
+              "message": {
+                "messageId": "msg-bankB-q1",
+                "role": "ROLE_AGENT",
+                "taskId": "task-bankB-5d18",
+                "contextId": "ctx-bankB-3e77",
+                "parts": [
+                  {
+                    "text": "需要補充：職業類別（上班族／自營業／其他）"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "channel": "main",
+      "direction": "Agent 4 → 主系統",
+      "note": "模擬，省略實際取得更新的方式",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": "{{rpc_id_submit}}",
+        "result": {
+          "task": {
+            "id": "task-a4-7f3e21",
+            "contextId": "ctx-a4-1b9d44",
+            "status": {
+              "state": "TASK_STATE_INPUT_REQUIRED",
+              "timestamp": "2026-12-05T10:00:00Z",
+              "message": {
+                "messageId": "msg-a4-q1",
+                "role": "ROLE_AGENT",
+                "taskId": "task-a4-7f3e21",
+                "contextId": "ctx-a4-1b9d44",
+                "parts": [
+                  {
+                    "text": "銀行 B 需要補充：職業類別（上班族／自營業／其他）"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "after_resume": [
+    {
+      "channel": "internal",
+      "direction": "Agent 4 → 銀行 B（轉送補件）",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 103,
+        "method": "SendMessage",
+        "params": {
+          "message": {
+            "messageId": "msg-a4-bankB-2",
+            "role": "ROLE_USER",
+            "taskId": "task-bankB-5d18",
+            "contextId": "ctx-bankB-3e77",
+            "parts": [
+              {
+                "data": {
+                  "occupation_category": "{{occupation}}"
+                },
+                "mediaType": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "channel": "internal",
+      "direction": "銀行 B → Agent 4",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 103,
+        "result": {
+          "task": {
+            "id": "task-bankB-5d18",
+            "contextId": "ctx-bankB-3e77",
+            "status": {
+              "state": "TASK_STATE_COMPLETED",
+              "timestamp": "2026-12-05T10:00:00Z"
+            },
+            "artifacts": [
+              {
+                "artifactId": "art-quote-B",
+                "name": "prequalify_quote",
+                "parts": [
+                  {
+                    "data": {
+                      "bank": "銀行 B",
+                      "apr_range": {
+                        "low": "0.07",
+                        "high": "0.07"
+                      },
+                      "fees": {
+                        "origination_fee": 5000
+                      },
+                      "eligibility": "likely",
+                      "valid_until": "2027-01-31",
+                      "disclaimer": "預估報價，不構成核貸承諾（示範資料）"
+                    },
+                    "mediaType": "application/json"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "channel": "main",
+      "direction": "Agent 4 → 主系統",
+      "body": {
+        "jsonrpc": "2.0",
+        "id": "{{rpc_id_resume}}",
+        "result": {
+          "task": {
+            "id": "task-a4-7f3e21",
+            "contextId": "ctx-a4-1b9d44",
+            "status": {
+              "state": "TASK_STATE_COMPLETED",
+              "timestamp": "2026-12-05T10:00:00Z"
+            },
+            "artifacts": [
+              {
+                "artifactId": "art-product-candidates",
+                "name": "product_candidates",
+                "parts": [
+                  {
+                    "data": {
+                      "product_candidates": [
+                        {
+                          "bank": "銀行 A",
+                          "product_name": "示範個人信貸 A",
+                          "terms": [
+                            36,
+                            60
+                          ],
+                          "apr_range": {
+                            "low": "0.055",
+                            "high": "0.055"
+                          },
+                          "fees": {
+                            "origination_fee": 5000
+                          },
+                          "eligibility": "likely",
+                          "valid_until": "2027-01-31",
+                          "source_url": "https://bank-a.example.com/personal-loan",
+                          "query_date": "2026-12-05",
+                          "confidence": "bank_quote",
+                          "data_label": "示範資料"
+                        },
+                        {
+                          "bank": "銀行 B",
+                          "product_name": "示範個人信貸 B",
+                          "terms": [
+                            36,
+                            60
+                          ],
+                          "apr_range": {
+                            "low": "0.07",
+                            "high": "0.07"
+                          },
+                          "fees": {
+                            "origination_fee": 5000
+                          },
+                          "eligibility": "likely",
+                          "valid_until": "2027-01-31",
+                          "source_url": "https://bank-b.example.com/personal-loan",
+                          "query_date": "2026-12-05",
+                          "confidence": "bank_quote",
+                          "data_label": "示範資料"
+                        }
+                      ],
+                      "excluded": [
+                        {
+                          "bank": "銀行 C",
+                          "confidence": "public_data",
+                          "apr_range": {
+                            "low": "0.095",
+                            "high": "0.095"
+                          },
+                          "reason": "公開資料 APR 下限高於所有期數的 break-even 門檻，初篩排除，未詢價",
+                          "data_label": "示範資料"
+                        }
+                      ]
+                    },
+                    "mediaType": "application/json"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -103,6 +103,7 @@ START → consent〔interrupt〕 → intent_router → agent1_interview〔interr
 - 因無方案返回時，`agent1_interview` 依 `route_reason` 詢問是否調整金額或期數。
 - 超限分支以單元測試驗證，不新增展示案例。
 - A2A 失敗重送、降級、授權重試，以及訪談同一欄位重問上限，展示版不實作（使用固定腳本）。
+- 使用者輸入無法解析時不寫入並重問。
 
 ### 分流與意圖（展示版範圍）
 
@@ -151,6 +152,7 @@ START → consent〔interrupt〕 → intent_router → agent1_interview〔interr
    - 總成本、break-even APR 與划算判斷一律以未捨入值計算，不得用捨入後的月付再推算。
    - 划算判斷規則（以未捨入值比較）：月付與總成本皆降低 → 有利；兩者皆未降低（含持平）→ 不建議；其他組合 → 需取捨。報告呈現「需取捨」時，須依實際方向說明（月付降低但總成本增加，或月付增加但總成本降低），不可寫死。
    - 系統產出的報告須註明：「各金額分別四捨五入，月付乘以期數可能與總成本有數元差異。」
+   - 報告中的差額（例如月付降幅、總成本差）以未捨入值計算後再四捨五入，報告須註明：「差額以未捨入值計算後四捨五入，與表列金額相減可能差 1 元。」
    - `calc.py` 定義 `CALC_VERSION`，每筆計算結果附 `calc_version`，並出現在 MCP 回應與 `audit_log`。
    - `agent5_report` 的驗證必須透過 `call_mcp_tool()` 呼叫同一個 `amortize`、以相同參數重算比對，不得另寫一份計算邏輯。不一致時寫入 `validation` 與 `return_to`，不自行修正。
 2. **路由函式只讀 State、只回傳下一個節點名稱**，判斷原因在節點中寫入 `route_reason`。
