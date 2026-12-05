@@ -481,7 +481,7 @@ def _build_report(state):
     for s in sims:
         if s["bank"] not in seen:
             seen.add(s["bank"])
-            sources.append(f"- {s['bank']}（{s['confidence']}）：{CONFIDENCE_LABEL[s['confidence']]}。來源 {s['source_url']}，"
+            sources.append(f"- {s['bank']}（{s['confidence']}）：{CONFIDENCE_LABEL[s['confidence']]}。來源 [{s['source_url']}]({s['source_url']})，"
                            f"查詢日 {s['query_date']}，報價有效至 {s['valid_until']}（示範資料）")
     vals = {"baseline_monthly": f"{base['monthly_payment']:,}", "baseline_total": f"{base['total_cost']:,}",
             "fee": f"{sc['fee']:,}",

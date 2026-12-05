@@ -709,3 +709,14 @@ def test_all_report_types_pass_compliance_checks():
         md = s["report"]["markdown"]
         assert g.check_wording(md)["passed"] and g.check_disclosure(md)["passed"]
         assert s["compliance"]["passed"]
+
+
+def test_report_source_urls_are_standalone_links_and_headings_are_small():
+    md = _case1_state()["report"]["markdown"]
+    for bank in ("a", "b"):
+        url = f"https://bank-{bank}.example.com/personal-loan"
+        assert f"[{url}]({url})，查詢日" in md                       # 網址是獨立連結，後面的全形逗號不會被吃進去
+    assert md.startswith("### ") and "\n# " not in md and "\n## " not in md      # 標題降階
+    assert "#### 免責聲明" in md and g.check_disclosure(md)["passed"]
+    tpl = (g.FIXTURES / "report_template.md").read_text(encoding="utf-8")
+    assert "\n# " not in tpl and "\n## " not in tpl and not tpl.startswith("# ")
