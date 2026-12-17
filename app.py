@@ -14,7 +14,11 @@ from langgraph.types import Command
 import graph as g
 import protocol_log as plog
 
-st.set_page_config(page_title="債務整合決策支援系統（系統展示）", layout="wide")
+import pages
+
+st.set_page_config(page_title="債務整合決策支援系統（系統展示）",
+                   layout="wide",
+                   initial_sidebar_state="collapsed")
 
 START, END = "__start__", "__end__"
 OCCUPATIONS = ("上班族", "自營業", "其他")            # 與 graph.normalize_occupation 的固定類別一致（啟動時檢查）
@@ -88,6 +92,12 @@ def submit_free_text():
 if "graph" not in S:
     S.case_key = list(g.CASES)[0]
     restart()
+
+
+
+if st.button("切換至使用者介面"):
+    st.switch_page("pages/user_interface.py")
+
 
 
 # =============================================================== 流程圖（由 graph.FIXED / CONDITIONAL 產生）
