@@ -45,7 +45,10 @@
 ## 目錄結構
 
 ```
-app.py                  # Streamlit 展示介面
+app.py                  # Streamlit 展示介面（主頁）
+ui_common.py            # 兩個頁面共用的流程控制、對話區與回覆元件
+pages/
+  user_interface.py     # 使用者介面頁：只有對話與流程控制，與主頁共用 session_state
 graph.py                # State、節點、路由函式、build_graph()
 calc.py                 # 貸款試算（真實計算）
 protocol_log.py         # call_mcp_tool()、記錄 A2A 訊息
@@ -190,3 +193,5 @@ pip install -r requirements.txt
 streamlit run app.py
 pytest
 ```
+
+啟動方式固定為 `streamlit run app.py`，使用者介面頁由主頁或側邊欄切換進入；不要直接啟動 `pages/user_interface.py`（返回主頁的按鈕會找不到 `app.py`）。
