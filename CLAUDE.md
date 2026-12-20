@@ -116,9 +116,15 @@ START → consent〔interrupt〕 → intent_router → agent1_interview〔interr
 
 ## 展示案例
 
+### 訪談（三個案例共通）
+
+流程從空的 State 開始（只預填 `loan_type`、`term_options`、`assumed_origination_fee`），由 `agent1_interview` 一次問一題：資金用途 → 月收入 → 逐筆債務（類型、餘額、APR；卡債問月付，信貸問剩餘期數、不問月付）→「還有其他債務嗎？」→ 在職年資 → 近 12 個月是否遲繳。用途、債務類型等固定選項用按鈕。`requested_amount` 為債務餘額合計。用途屬紅旗（與 `precheck` 同一清單）時訪談立即結束，不再提問其他欄位，仍經 `precheck` 停止。`cases.json` 的案例資料只作為腳本回覆來源，不預先寫入 State。
+
+介面在訪談的自我迴圈自動前進到下一題，簡報者工具提供「用腳本完成訪談」（只完成訪談提問，不執行後續節點）；graph 路由不因此改變。
+
 ### 案例 1：完整流程（主要展示）
 
-依序展示：揭露同意 → 訪談追問兩個缺漏欄位 → 判斷點 A green → DBR 8.65 倍 → break-even APR → A2A 詢價（`agent4_a2a_submit` 送出任務；銀行 B 回 INPUT_REQUIRED 要求職業類別，在 `agent4_a2a_client` 節點轉問使用者）→ 重算 → 報告 → 合規 → 確認。
+依序展示：揭露同意 → 逐欄位訪談 → 判斷點 A green → DBR 8.65 倍 → break-even APR → A2A 詢價（`agent4_a2a_submit` 送出任務；銀行 B 回 INPUT_REQUIRED 要求職業類別，在 `agent4_a2a_client` 節點轉問使用者）→ 重算 → 報告 → 合規 → 確認。
 
 | 項目 | 值 |
 |---|---|

@@ -67,7 +67,32 @@ def do_step():
 
 
 def do_reply(value):
+    """送出回覆。訪談的自我迴圈由介面自動前進到下一題（只改介面，graph 不變）；其他節點仍逐步。"""
+    _, pending = snapshot()
     _run(lambda: S.graph.invoke(Command(resume=value), cfg()))
+    if not S.error and pending and pending["node"] == "agent1_interview":
+        snap, _ = snapshot()
+        if snap.next == ("agent1_interview",):
+            _run(lambda: S.graph.invoke(None, cfg()))
+
+
+def _scripted_interview_question(pending):
+    return bool(pending) and pending["node"] == "agent1_interview" and pending["kind"] != "adjust"
+
+
+def complete_interview():
+    """用腳本回覆完成訪談剩下的提問；停在訪談之後，不執行後續節點。"""
+    S.auto = False
+    _, pending = snapshot()
+    while _scripted_interview_question(pending) and not S.error:
+        reply = g.script_reply(S.case_key, pending)
+        if reply is None:
+            break
+        do_reply(reply)
+        field = pending["field"]
+        _, pending = snapshot()
+        if pending and pending.get("field") == field:     # 腳本答案不被接受：交回使用者，避免無限重問
+            break
 
 
 def submit_free_text():
@@ -111,8 +136,15 @@ def render_reply_controls(pending, presenter_expander=False):
             cols = st.columns(2)
             cols[0].button(CONFIRM_YES, key="confirm-yes", on_click=do_reply, args=(CONFIRM_YES,), type="primary", width="stretch")
             cols[1].button(CONFIRM_NO, key="confirm-no", on_click=do_reply, args=(CONFIRM_NO,), width="stretch")
+        elif pending["kind"] == "choice":                           # 訪談的固定選項
+            cols = st.columns(len(pending["options"]))
+            for c, label in zip(cols, pending["options"]):
+                c.button(label, key=f"choice-{pending['field']}-{label}", on_click=do_reply, args=(label,), width="stretch")
         else:                                                       # 欄位追問、調整金額／期數：輸入框（空白無法送出）
             st.chat_input("請輸入回覆…（空白無法送出）", key="free_text", on_submit=submit_free_text)
         scripted = g.script_reply(S.case_key, pending)
         with st.expander("簡報者工具") if presenter_expander else nullcontext():
-            st.button(f"使用腳本回覆：「{scripted}」", key="script-reply", on_click=do_reply, args=(scripted,))
+            if scripted is not None:                                # 使用者改答案後，案例可能沒有對應的腳本
+                st.button(f"使用腳本回覆：「{scripted}」", key="script-reply", on_click=do_reply, args=(scripted,))
+                if _scripted_interview_question(pending):
+                    st.button("用腳本完成訪談", key="script-interview", on_click=complete_interview)

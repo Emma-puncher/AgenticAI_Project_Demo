@@ -30,6 +30,14 @@ COMPLIANCE_SERVER = "compliance-server"
 DBR_LIMIT = 22
 INTEGRATION_PURPOSES = {"債務整合", "轉貸"}
 RED_PURPOSES = {"投資"}
+# 訪談的固定選項（介面按鈕與輸入驗證共用；用途字串需與上面兩個集合一致）
+PURPOSES = ("債務整合", "轉貸", "生活週轉", "投資")
+DEBT_TYPES = {"卡債": "card", "信貸": "loan"}
+NO_DEBT = "沒有債務"
+YES_NO = ("有", "無")
+MORE_CHOICES = ("有", "沒有")
+# 系統參數：不向使用者提問，開始時直接寫入 State
+SYSTEM_PROFILE_KEYS = ("loan_type", "term_options", "assumed_origination_fee")
 WORDING_BLACKLIST = ["保證核貸", "最划算", "保證過件"]
 ROUNDING_NOTE = "各金額分別四捨五入，月付乘以期數可能與總成本有數元差異。"
 CONFIDENCE_LABEL = {"bank_quote": "銀行預估報價，實際以核貸結果為準",
@@ -195,7 +203,9 @@ def intent_router(state):
 _NUM = r"[0-9]{1,12}(?:\.[0-9]{1,6})?"      # 位數有上限，避免超長數字
 _FORMAT = {   # 欄位 → 提問時說明的正確格式
     "monthly_income": "大於 0 的數字，單位：元",
-    "purpose": "不可空白，例如：債務整合",
+    "purpose": "請選擇：" + "／".join(PURPOSES),
+    "type": "請選擇：" + "／".join(DEBT_TYPES),
+    "debts_more": "請回答「有」或「沒有」",
     "principal": "大於 0 的數字，單位：元",
     "monthly_payment": "大於 0 的數字，單位：元；需高於每月利息（餘額 × 年利率 ÷ 12）",
     "apr": "百分比，例如 15 或 15%，範圍 0–100",
@@ -206,18 +216,37 @@ _FORMAT = {   # 欄位 → 提問時說明的正確格式
 _LABEL = {"principal": "餘額", "apr": "年利率", "term": "剩餘期數", "monthly_payment": "每月繳款"}
 
 
+def is_red_purpose(purpose) -> bool:
+    """紅旗用途的唯一判斷（清單為 RED_PURPOSES）；precheck 與訪談共用。"""
+    return purpose in RED_PURPOSES
+
+
+def _debt_fields(debt):
+    """一筆債務需要的欄位；類型未知時只能先問類型。信貸以剩餘期數試算，不問月付。"""
+    return ["type", "principal", "apr", "term" if debt.get("type") == "loan" else "monthly_payment"]
+
+
 def _missing(profile, debts):
-    """依序列出缺漏欄位：(key, 問題)；問題內含正確格式。"""
+    """依提問順序列出缺漏欄位：(key, 問題)；問題內含正確格式。紅旗用途 → 訪談結束，不再提問。"""
+    if is_red_purpose(profile.get("purpose")):
+        return []
     def ask(key, text, fmt):
         return (key, f"{text}（{_FORMAT[fmt]}）")
     out = []
-    if "monthly_income" not in profile:
-        out.append(ask("monthly_income", "請問您的月收入是多少？", "monthly_income"))
     if "purpose" not in profile:
         out.append(ask("purpose", "請問這筆資金的用途？", "purpose"))
+    if "monthly_income" not in profile:
+        out.append(ask("monthly_income", "請問您的月收入是多少？", "monthly_income"))
+    done = profile.get("debts_complete")
+    if not debts and not done:
+        out.append(("debts.0.type", f"請問您目前的無擔保債務是哪一種？（請選擇：{'／'.join([*DEBT_TYPES, NO_DEBT])}）"))
     for i, d in enumerate(debts):
-        need = ["principal", "apr"] + (["term"] if d["type"] == "loan" else ["monthly_payment"])
-        out += [ask(f"debts.{i}.{f}", f"請問{d['name']}的{_LABEL[f]}？", f) for f in need if f not in d]
+        if "type" not in d:
+            out.append(ask(f"debts.{i}.type", f"請問第 {i + 1} 筆債務是哪一種？", "type"))
+            continue
+        out += [ask(f"debts.{i}.{f}", f"請問{d['name']}的{_LABEL[f]}？", f) for f in _debt_fields(d) if f not in d]
+    if debts and not done:
+        out.append(ask("debts_more", "還有其他債務嗎？", "debts_more"))
     if "employment_years" not in profile:
         out.append(ask("employment_years", "請問您的現職年資？", "employment_years"))
     if "late_payment_12m" not in profile:
@@ -225,8 +254,29 @@ def _missing(profile, debts):
     return out
 
 
-def _total_required(debts):
-    return 4 + sum(3 for _ in debts)
+def _completeness(profile, debts):
+    """已填欄位數 ÷ 需要欄位數。5 個固定項（用途、月收入、債務已問完、年資、遲繳）加上每筆債務 4 欄。"""
+    if is_red_purpose(profile.get("purpose")):     # 視為訪談結束，交由 precheck（判斷點 A）停止
+        return 1.0
+    base = ["purpose", "monthly_income", "employment_years", "late_payment_12m"]
+    filled = sum(k in profile for k in base) + bool(profile.get("debts_complete"))
+    filled += sum(f in d for d in debts for f in _debt_fields(d))
+    return filled / (5 + 4 * len(debts))
+
+
+def _options(key):
+    """按鈕題的固定選項；輸入框的題目回傳 None。"""
+    if key == "purpose":
+        return list(PURPOSES)
+    if key == "debts.0.type":
+        return [*DEBT_TYPES, NO_DEBT]
+    if key.endswith(".type"):
+        return list(DEBT_TYPES)
+    if key == "debts_more":
+        return list(MORE_CHOICES)
+    if key == "late_payment_12m":
+        return list(YES_NO)
+    return None
 
 
 def _parse_answer(key, text):
@@ -234,8 +284,14 @@ def _parse_answer(key, text):
     field = key.split(".")[-1]
     t = str(text).strip().replace(",", "")
     hint = _FORMAT[field]
-    if field == "purpose":
-        return (True, t) if t else (False, hint)
+    if field == "purpose":                              # 按鈕題一律以完整字串比對
+        return (True, t) if t in PURPOSES else (False, hint)
+    if field == "type":
+        if key == "debts.0.type" and t == NO_DEBT:
+            return True, None
+        return (True, DEBT_TYPES[t]) if t in DEBT_TYPES else (False, hint)
+    if field == "debts_more":
+        return (True, t == "有") if t in MORE_CHOICES else (False, hint)
     if field == "late_payment_12m":
         if t in ("有", "是", "有遲繳"):
             return True, True
@@ -271,7 +327,21 @@ def _payment_problem(debt):
 
 
 def _apply_answer(profile, debts, key, value):
-    if key.startswith("debts."):
+    if key == "debts_more":
+        if value:
+            debts.append({})                    # 下一題問類型
+        else:
+            profile["debts_complete"] = True
+    elif key.endswith(".type"):
+        i = int(key.split(".")[1])
+        if value is None:                       # 沒有債務
+            profile["debts_complete"] = True
+            return
+        if i == len(debts):
+            debts.append({})
+        label = next(k for k, v in DEBT_TYPES.items() if v == value)
+        debts[i].update(name=f"{label} {chr(ord('A') + i)}", type=value)     # 依整體順序編號
+    elif key.startswith("debts."):
         _, i, f = key.split(".")
         debts[int(i)][f] = value
     else:
@@ -280,7 +350,7 @@ def _apply_answer(profile, debts, key, value):
 
 def agent1_interview(state):
     profile, debts = dict(state.get("user_profile", {})), [dict(d) for d in state.get("debts", [])]
-    reason, msgs, rejected = state.get("route_reason"), [], False
+    reason, msgs, rejected, asked = state.get("route_reason"), [], False, None
     if reason and reason.startswith(NO_PRODUCT_PREFIX):
         # 判斷點 C 因無方案返回：詢問是否調整金額或期數（每個節點最多一次 interrupt）
         q = f"{reason}。是否要調整申請金額或期數？"
@@ -292,10 +362,16 @@ def agent1_interview(state):
         miss = _missing(profile, debts)
         if miss:
             key, q = miss[0]
-            ans = interrupt({"node": "agent1_interview", "kind": "field", "field": key, "question": q})
+            asked = key
+            options = _options(key)
+            payload = {"node": "agent1_interview", "kind": "choice" if options else "field", "field": key,
+                       "question": q, "debt_count": len(debts)}
+            if options:
+                payload["options"] = options
+            ans = interrupt(payload)
             ok, value = _parse_answer(key, ans)
             msgs = [{"role": "assistant", "text": q}, {"role": "user", "text": str(ans)}]
-            if ok and key.startswith("debts."):          # 餘額、利率、月付互相牽制，不論填答順序都要檢查
+            if ok and key.split(".")[-1] in ("principal", "apr", "monthly_payment"):          # 餘額、利率、月付互相牽制，不論填答順序都要檢查
                 trial = [dict(d) for d in debts]
                 _apply_answer(profile, trial, key, value)
                 problem = _payment_problem(trial[int(key.split(".")[1])])
@@ -305,8 +381,10 @@ def agent1_interview(state):
             else:   # 無法解析：不寫入，欄位仍缺漏，由自我迴圈重問
                 msgs.append({"role": "assistant", "text": f"輸入無法解析，未寫入。正確格式：{value}"})
                 rejected = True
-    miss = _missing(profile, debts)
-    completeness = (_total_required(debts) - len(miss)) / _total_required(debts)
+    completeness = _completeness(profile, debts)
+    red = is_red_purpose(profile.get("purpose"))
+    if completeness == 1 and not red:      # 申請金額＝擬清償的全部現有無擔保債務
+        profile.setdefault("requested_amount", sum(d["principal"] for d in debts))
     in_scope = profile.get("loan_type") == "unsecured_personal_loan"
     if not in_scope:
         reason = "非無擔保個人信貸，本服務不適用"
@@ -315,12 +393,15 @@ def agent1_interview(state):
             "messages": msgs,
             "audit_log": _audit("agent1_interview", "route",
                                 f"completeness={completeness:.2f}, scope={'in_scope' if in_scope else 'out_of_scope'}",
-                                "輸入無法解析，未寫入並重問" if rejected else "追問缺漏欄位" if msgs else "資料完整")}
+                                f"輸入無法解析，未寫入並重問（欄位 {asked}）" if rejected else
+                                "用途屬紅旗，其餘欄位無須蒐集" if red and in_scope else
+                                f"已填入欄位 {asked}" if asked else
+                                "詢問是否調整金額或期數" if msgs else "資料完整")}
 
 
 def precheck(state):
     purpose = state["user_profile"]["purpose"]
-    red = purpose in RED_PURPOSES
+    red = is_red_purpose(purpose)
     reason = f"資金用途為「{purpose}」，不屬於本服務可協助的用途（判斷點 A 紅旗）" if red else None
     return {"risk_flag": "red" if red else "green", "route_reason": reason,
             "messages": [{"role": "assistant", "text": f"前置檢查：{'紅旗，' + reason if red else '無詐騙訊號、用途符合，risk_flag=green'}"}],
@@ -684,9 +765,32 @@ def build_graph(step: bool = False):
 
 # =============================================================== 腳本回覆與執行輔助
 def initial_state(case_key):
-    c = CASES[case_key]
-    return {"user_profile": copy.deepcopy(c["user_profile"]), "debts": copy.deepcopy(c["debts"]),
+    """空白起始 State：只有系統參數。案例資料不預先寫入，改由訪談逐欄取得。"""
+    profile = CASES[case_key]["user_profile"]
+    return {"user_profile": {k: copy.deepcopy(profile[k]) for k in SYSTEM_PROFILE_KEYS}, "debts": [],
             "retry_counts": {}, "audit_log": [], "messages": []}
+
+
+def _script_answer(case_key, payload):
+    """由案例資料換算成使用者會輸入的文字；案例沒有對應資料時回傳 None。"""
+    c, key = CASES[case_key], payload["field"]
+    profile, debts = c["user_profile"], c["debts"]
+    labels = {v: k for k, v in DEBT_TYPES.items()}
+    if key == "debts_more":
+        return "有" if payload["debt_count"] < len(debts) else "沒有"
+    if key.startswith("debts."):
+        _, i, f = key.split(".")
+        if f == "type" and not debts:
+            return NO_DEBT
+        if int(i) >= len(debts) or f not in debts[int(i)]:
+            return None
+        value = debts[int(i)][f]
+        if f == "type":
+            return labels[value]
+        return f"{(Decimal(value) * 100).normalize():f}" if f == "apr" else str(value)
+    if key == "late_payment_12m":
+        return "有" if profile[key] else "無"
+    return str(profile[key]) if key in profile else None
 
 
 def script_reply(case_key, payload, overrides=None):
@@ -697,7 +801,7 @@ def script_reply(case_key, payload, overrides=None):
     if node == "consent":
         return script["consent"]
     if node == "agent1_interview":
-        return script["adjust"] if payload["kind"] == "adjust" else script["fields"][payload["field"]]
+        return script["adjust"] if payload["kind"] == "adjust" else _script_answer(case_key, payload)
     if node == "agent4_a2a_client":
         return script["occupation"]
     return script["confirm"]

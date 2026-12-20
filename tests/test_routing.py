@@ -28,6 +28,13 @@ def task_of(body):
 
 
 # ------------------------------------------------------------------ 路由函式：每條分支
+def prefilled_state(case_key):
+    """訪談已完成的起始 State（案例資料直接寫入），供只測後段節點的測試使用。"""
+    c = g.CASES[case_key]
+    return {"user_profile": {**copy.deepcopy(c["user_profile"]), "debts_complete": True},
+            "debts": copy.deepcopy(c["debts"]), "retry_counts": {}, "audit_log": [], "messages": []}
+
+
 def test_route_consent():
     assert g.route_after_consent({"consent": {"processing": True}}) == "intent_router"
     assert g.route_after_consent({"consent": {"processing": False}}) == "refer_and_stop"
@@ -105,9 +112,12 @@ def test_route_compliance_and_limit():
 
 
 # ------------------------------------------------------------------ 三個案例的完整流程
+QUESTIONS = 19      # 用途、月收入(2)、卡債各 4 題、信貸 4 題（不問月付）、「還有其他債務嗎」3 次、年資、遲繳(2)
+
+
 def test_case1_full_flow_order():
     s = g.run_scripted(g.build_graph(), "case1")
-    assert order(s) == ["consent", "intent_router", "agent1_interview", "agent1_interview", "precheck",
+    assert order(s) == ["consent", "intent_router", *["agent1_interview"] * QUESTIONS, "precheck",
                         "agent2_analysis", "agent3_scenario", "agent4_a2a_submit", "agent4_a2a_client",
                         "agent3_product_recalc", "agent5_report", "compliance_review", "user_confirm"]
     assert s["risk_flag"] == "green" and s["final_status"] == "confirmed"
@@ -122,13 +132,14 @@ def test_case1_full_flow_order():
 
 def test_case2_red_flag_stops_at_first_gate():
     s = g.run_scripted(g.build_graph(), "case2")
-    assert order(s) == ["consent", "intent_router", "agent1_interview", "precheck", "refer_and_stop"]
+    assert order(s) == ["consent", "intent_router", "agent1_interview", "precheck", "refer_and_stop"]     # 只問用途
     assert s["risk_flag"] == "red" and "投資" in s["route_reason"]
 
 
 def test_case3_dbr_over_limit():
     s = g.run_scripted(g.build_graph(), "case3")
-    assert order(s) == ["consent", "intent_router", "agent1_interview", "precheck", "agent2_analysis", "refer_and_stop"]
+    assert order(s) == ["consent", "intent_router", *["agent1_interview"] * QUESTIONS, "precheck", "agent2_analysis",
+                        "refer_and_stop"]
     assert s["risk_flag"] == "green" and s["assessment"]["dbr_display"] == "22.50"
     assert s["assessment"]["exception_met"] is False
     assert "22.50" in s["route_reason"]            # 原因由 agent2_analysis 寫入
@@ -159,7 +170,7 @@ def test_step_mode_matches_normal_mode_exactly():
         else:
             pauses += 1
             graph.invoke(None, cfg)
-    assert order(step) == order(normal) and len(order(step)) == 13          # 完整節點順序一致
+    assert order(step) == order(normal) and len(order(step)) == 11 + QUESTIONS          # 完整節點順序一致
     assert _audit_view(step) == _audit_view(normal)                         # 每節點稽核摘要一致
     for k in KEY_FIELDS:
         assert step[k] == normal[k], k
@@ -172,7 +183,7 @@ def test_decline_consent_goes_to_refer():
 
 
 def test_not_unsecured_personal_loan_goes_to_refer():
-    st = g.initial_state("case1")
+    st = prefilled_state("case1")
     st["user_profile"]["loan_type"] = "secured_mortgage"
     s = g.run_scripted(g.build_graph(), "case1", state=st)
     assert order(s)[-1] == "refer_and_stop" and s["scope"] == "out_of_scope"
@@ -256,9 +267,7 @@ def test_raw_occupation_text_never_enters_a2a_messages():
 # ------------------------------------------------------------------ 因無方案返回訪談
 def test_no_product_return_asks_to_adjust():
     graph, cfg = g.build_graph(), {"configurable": {"thread_id": "adj"}}
-    st = g.initial_state("case1")
-    st["user_profile"]["employment_years"] = 4
-    st["debts"][2]["term"] = 36
+    st = prefilled_state("case1")
     st["route_reason"] = "無符合方案：沒有 36 期 APR 低於 8.56% 的產品"
     st["retry_counts"] = {"no_product": 1}
     graph.update_state(cfg, st, as_node="intent_router")
@@ -326,7 +335,7 @@ def test_audit_log_one_entry_per_node_no_raw_numbers():
     text = json.dumps(s["audit_log"], ensure_ascii=False)
     for raw in ("52000", "120000", "450000", "516877", "13588", "494174"):
         assert raw not in text
-    assert len(s["audit_log"]) == 13
+    assert len(s["audit_log"]) == 11 + QUESTIONS
     versions = {t["calc_version"] for e in s["audit_log"] for t in e["tools"] if t["calc_version"]}
     assert versions == {g.calc.CALC_VERSION}
 
@@ -355,9 +364,8 @@ def test_report_notes_rounding_and_difference():
 
 
 def _complete_state(**profile):
-    st = g.initial_state("case1")
-    st["user_profile"].update(employment_years=4, **profile)
-    st["debts"][2]["term"] = 36
+    st = prefilled_state("case1")
+    st["user_profile"].update(**profile)
     return st
 
 
@@ -421,7 +429,7 @@ def test_no_product_loop_returns_at_most_twice_then_refer(monkeypatch):
     monkeypatch.setattr(g, "_a2a_fixture", lambda: copy.deepcopy(fx))
     s = g.run_scripted(g.build_graph(), "case1")
     assert _count(s, "agent4_a2a_client") == 3                              # 無方案 3 次
-    assert _count(s, "agent1_interview") == 2 + 2                           # 起始 2 次追問 + 返回 2 次
+    assert _count(s, "agent1_interview") == QUESTIONS + 2                   # 起始訪談 + 返回 2 次
     assert s["retry_counts"]["no_product"] == 3
     assert order(s)[-1] == "refer_and_stop" and "agent3_product_recalc" not in order(s)
     assert s["route_reason"].startswith(g.NO_PRODUCT_PREFIX)
@@ -446,7 +454,10 @@ OK = True
     ("debts.0.apr", "15", (OK, "0.15")), ("debts.0.apr", "15%", (OK, "0.15")), ("debts.0.apr", "0", (OK, "0")),
     ("debts.0.apr", "100", (OK, "1")), ("debts.0.apr", "1", (OK, "0.01")),       # 一律視為百分比：1 = 1%
     ("debts.0.apr", "100.1", (False, None)), ("debts.0.apr", "-1", (False, None)), ("debts.0.apr", "十五", (False, None)),
-    ("purpose", "債務整合", (OK, "債務整合")), ("purpose", "", (False, None)), ("purpose", "   ", (False, None)),
+    ("debts.0.type", "卡債", (OK, "card")), ("debts.0.type", "沒有債務", (OK, None)), ("debts.1.type", "信貸", (OK, "loan")),
+    ("debts.1.type", "沒有債務", (False, None)), ("debts.0.type", "房貸", (False, None)),
+    ("debts_more", "有", (OK, True)), ("debts_more", "沒有", (OK, False)), ("debts_more", "沒有了啦", (False, None)),
+    ("purpose", "買車", (False, None)), ("purpose", "債務整合", (OK, "債務整合")), ("purpose", "", (False, None)), ("purpose", "   ", (False, None)),
     ("late_payment_12m", "無", (OK, False)), ("late_payment_12m", "沒有", (OK, False)),
     ("late_payment_12m", "有", (OK, True)), ("late_payment_12m", "是", (OK, True)),
     ("late_payment_12m", "也許", (False, None)), ("late_payment_12m", "", (False, None)),
@@ -506,11 +517,11 @@ def test_questions_state_the_expected_format():
     qs = {k: q for k, q in g._missing({}, [{"name": "信貸 C", "type": "loan"}, {"name": "卡債 A", "type": "card"}])}
     assert "1–360 的整數" in qs["debts.0.term"] and "百分比" in qs["debts.0.apr"]
     assert "0–50" in qs["employment_years"] and "「有」或「無」" in qs["late_payment_12m"]
-    assert "大於 0" in qs["monthly_income"] and "不可空白" in qs["purpose"]
+    assert "大於 0" in qs["monthly_income"] and "債務整合／轉貸／生活週轉／投資" in qs["purpose"]
 
 
 def test_term_bad_answers_then_valid_and_zero_apr_flow_completes():
-    st = g.initial_state("case1")
+    st = prefilled_state("case1")
     del st["debts"][2]["apr"]                                     # 信貸 C 利率缺漏，使用者回答 0%
     s, seen = run_with("case1", st, {"debts.2.term": ["0", "361", "三十六期", "36.5", "36"],
                                      "debts.2.apr": ["abc", "101", "0%"]})
@@ -519,14 +530,14 @@ def test_term_bad_answers_then_valid_and_zero_apr_flow_completes():
 
 
 def test_income_zero_never_reaches_dbr_division():
-    st = g.initial_state("case1")
+    st = prefilled_state("case1")
     del st["user_profile"]["monthly_income"]
     s, seen = run_with("case1", st, {"monthly_income": ["0", "-1", "abc", "52000"]})
     assert s["user_profile"]["monthly_income"] == 52000 and s["assessment"]["dbr_display"] == "8.65"
 
 
 def test_late_payment_only_accepts_clear_yes_no():
-    st = g.initial_state("case1")
+    st = prefilled_state("case1")
     del st["user_profile"]["late_payment_12m"]
     s, seen = run_with("case1", st, {"late_payment_12m": ["也許", "", "有", ]})
     assert [r for k, r in seen if k == "late_payment_12m"] == ["也許", "", "有"]
@@ -534,7 +545,7 @@ def test_late_payment_only_accepts_clear_yes_no():
 
 
 def test_empty_purpose_not_accepted():
-    st = g.initial_state("case1")
+    st = prefilled_state("case1")
     del st["user_profile"]["purpose"]
     s, seen = run_with("case1", st, {"purpose": ["", "  ", "債務整合"]})
     assert s["user_profile"]["purpose"] == "債務整合"
@@ -575,7 +586,7 @@ def test_payment_problem_boundary():
 
 
 def test_unpayable_card_payment_is_rejected_and_asked_again():
-    st = g.initial_state("case1")
+    st = prefilled_state("case1")
     del st["debts"][0]["monthly_payment"]
     s, seen = run_with("case1", st, {"debts.0.monthly_payment": ["1500", "1000", "5000"]})
     assert [r for k, r in seen if k == "debts.0.monthly_payment"] == ["1500", "1000", "5000"]
@@ -584,13 +595,13 @@ def test_unpayable_card_payment_is_rejected_and_asked_again():
 
 
 def test_payment_check_when_payment_is_known_and_principal_apr_answered_later():
-    st = g.initial_state("case1")
+    st = prefilled_state("case1")
     del st["debts"][0]["principal"], st["debts"][0]["apr"]
     st["debts"][0]["monthly_payment"] = 1500
     s, seen = run_with("case1", st, {"debts.0.principal": ["120000"], "debts.0.apr": ["15", "15%", "10"]})
     assert [r for k, r in seen if k == "debts.0.apr"] == ["15", "15%", "10"]    # 15% 使每月利息 = 月付 → 擋下
     assert s["debts"][0]["apr"] == "0.1" and s["final_status"] == "confirmed"
-    st = g.initial_state("case1")
+    st = prefilled_state("case1")
     del st["debts"][0]["principal"]
     st["debts"][0]["monthly_payment"] = 1500
     s, seen = run_with("case1", st, {"debts.0.principal": ["120000", "100000"]})
@@ -689,7 +700,7 @@ def test_a2a_messages_carry_only_bands():
 
 
 def test_report_numbers_follow_calc_when_inputs_change():
-    st = g.initial_state("case1")
+    st = prefilled_state("case1")
     st["debts"][0]["monthly_payment"] = 6000                      # 改變輸入 → 維持現況與所有比較數字都該跟著變
     s = g.run_scripted(g.build_graph(), "case1", state=st)
     md = s["report"]["markdown"]
@@ -748,7 +759,7 @@ def _drive_app(case):
     if case != "case1":
         at.selectbox[0].select(case).run()
     btn = lambda label: next(b for b in at.button if b.label.startswith(label))
-    for _ in range(80):
+    for _ in range(200):
         w = [x for x in at.warning if "等待使用者輸入" in x.value]
         if w:
             node = w[0].value.split("`")[1]
@@ -802,7 +813,7 @@ def _ui_state(at):
 def _walk_ui_page(at):
     """只用使用者介面頁上的元件走完流程；回傳曾經等待回覆的節點。"""
     asked = []
-    for _ in range(80):
+    for _ in range(200):
         assert not at.exception, [e.value for e in at.exception]
         assert not at.title                                    # 沒有把主頁畫面帶進來
         snap, pending = _ui_state(at)
@@ -878,3 +889,154 @@ def test_ui_page_walks_case3_and_case_selection_survives_page_switches():
     _btn(at, "重新開始").click().run()
     at.switch_page("app.py").run()
     assert at.selectbox[0].value == "case3" and any("尚未開始" in i.value for i in at.info)
+
+
+# ---------------------------------------------------------------- 逐欄位訪談
+def test_initial_state_has_only_system_parameters():
+    s = g.initial_state("case1")
+    assert set(s["user_profile"]) == set(g.SYSTEM_PROFILE_KEYS) and s["debts"] == []
+    assert set(g.PURPOSES) >= g.INTEGRATION_PURPOSES | g.RED_PURPOSES      # 按鈕選項與前置檢查比對字串一致
+
+
+@pytest.mark.parametrize("case", ["case1", "case3"])       # 案例 2 回答用途後即結束訪談，另有專屬測試
+def test_interview_path_gives_same_results_as_prefilled_data(case):
+    full = g.run_scripted(g.build_graph(), case, state=prefilled_state(case), thread_id="p")
+    pre_log = [(e.get("tool"), e.get("response", {}).get("result"), e.get("direction")) for e in plog.LOG]
+    plog.reset()
+    asked = g.run_scripted(g.build_graph(), case, thread_id="i")
+    assert [(e.get("tool"), e.get("response", {}).get("result"), e.get("direction")) for e in plog.LOG] == pre_log
+    for k in KEY_FIELDS:
+        if k in ("messages", "user_profile", "a2a_task"):
+            continue
+        assert asked.get(k) == full.get(k), k
+    assert asked["debts"] == g.CASES[case]["debts"]                        # 名稱、類型、數值皆相同
+    assert {k: v for k, v in asked["user_profile"].items() if k != "debts_complete"} == \
+        {k: v for k, v in full["user_profile"].items() if k not in ("debts_complete", "goal")}
+    assert (asked.get("a2a_task") or {}).get("excluded") == (full.get("a2a_task") or {}).get("excluded")
+
+
+def test_interview_asks_one_field_at_a_time_in_order():
+    s, seen = run_with("case1", g.initial_state("case1"), {})
+    fields = [k for k, _ in seen if k not in ("consent", "agent4_a2a_client", "user_confirm")]
+    card = lambda i: [f"debts.{i}.type", f"debts.{i}.principal", f"debts.{i}.apr", f"debts.{i}.monthly_payment"]
+    assert fields == ["purpose", "monthly_income", *card(0), "debts_more", *card(1), "debts_more",
+                      "debts.2.type", "debts.2.principal", "debts.2.apr", "debts.2.term", "debts_more",
+                      "employment_years", "late_payment_12m"]
+    assert len(fields) == QUESTIONS and "debts.2.monthly_payment" not in fields
+    values = [float(e["result"].split("completeness=")[1].split(",")[0]) for e in s["audit_log"]
+              if e["node"] == "agent1_interview"]
+    assert values[-1] == 1 and all(v < 1 for v in values[:-1])
+
+
+def test_each_interview_answer_is_in_chat_and_audit_without_raw_values():
+    s, seen = run_with("case1", g.initial_state("case1"), {})
+    replies = [m["text"] for m in s["messages"] if m["role"] == "user"]
+    for _, reply in seen:
+        assert str(reply) in replies
+    audit = [e for e in s["audit_log"] if e["node"] == "agent1_interview"]
+    for (field, _), e in zip(seen[1:], audit):
+        assert field in e["reason"]
+    text = json.dumps(s["audit_log"], ensure_ascii=False)
+    assert not any(raw in text for raw in ("52000", "120000", "250000", "5000"))
+
+
+def test_no_debt_answer_goes_to_analysis_report():
+    s, _ = run_with("case1", g.initial_state("case1"), {"debts.0.type": ["沒有債務"]})
+    assert s["debts"] == [] and s["user_profile"]["requested_amount"] == 0
+    assert s["report"]["type"] == "analysis" and "無現有無擔保債務" in s["report"]["markdown"]
+    assert s["final_status"] == "confirmed" and "agent4_a2a_submit" not in order(s)
+
+
+def test_more_debts_than_the_case_has_no_script_answer_and_still_works():
+    replies = {"debts_more": ["有", "有", "有", "沒有"], "debts.3.type": ["卡債"], "debts.3.principal": ["10000"],
+               "debts.3.apr": ["10"], "debts.3.monthly_payment": ["1000"]}
+    s, seen = run_with("case1", g.initial_state("case1"), replies)
+    assert [d["name"] for d in s["debts"]] == ["卡債 A", "卡債 B", "信貸 C", "卡債 D"]
+    assert s["user_profile"]["requested_amount"] == 460000 and s["final_status"] == "confirmed"
+    for field in ("debts.3.principal", "debts.3.term"):
+        assert g.script_reply("case1", {"node": "agent1_interview", "kind": "field", "field": field}) is None
+
+
+@pytest.mark.parametrize("field,bad", [("purpose", "買房"), ("debts.0.type", "房貸"), ("debts_more", "也許"),
+                                       ("late_payment_12m", "不知道")])
+def test_button_fields_reject_values_outside_the_options(field, bad):
+    good = g.script_reply("case1", {"node": "agent1_interview", "kind": "choice", "field": field, "debt_count": 1})
+    s, seen = run_with("case1", g.initial_state("case1"), {field: [bad, good]})
+    assert [r for k, r in seen if k == field][:2] == [bad, good]
+    assert s["final_status"] == "confirmed" and any("未寫入" in m["text"] for m in s["messages"])
+
+
+def test_app_reply_advances_to_next_question_only_inside_the_interview():
+    at = _app()
+    _btn(at, "下一步").click().run()
+    _btn(at, "同意，不保存偏好").click().run()
+    assert _ui_state(at)[0].next == ("intent_router",)            # consent 之後不自動前進
+    _btn(at, "下一步").click().run()
+    _btn(at, "下一步").click().run()
+    assert _ui_state(at)[1]["field"] == "purpose"
+    _btn(at, "債務整合").click().run()
+    assert _ui_state(at)[1]["field"] == "monthly_income"          # 不必再按「下一步」
+
+
+@pytest.mark.parametrize("page", ["app.py", UI_PAGE])
+def test_complete_interview_button_stops_after_the_interview(page):
+    at = _app()
+    if page == UI_PAGE:
+        at.switch_page(UI_PAGE).run()
+    step = lambda: next(b for b in at.button if b.label in ("開始", "下一步"))
+    step().click().run()
+    _btn(at, "同意，不保存偏好").click().run()
+    step().click().run()
+    step().click().run()
+    _btn(at, "債務整合").click().run()                            # 先手動答一題，再代填其餘
+    _btn(at, "用腳本完成訪談").click().run()
+    snap, pending = _ui_state(at)
+    assert not at.exception and pending is None and snap.next == ("precheck",)
+    nodes = [e["node"] for e in snap.values["audit_log"]]
+    assert nodes == ["consent", "intent_router", *["agent1_interview"] * QUESTIONS]      # 沒有連後續節點一起跑
+    assert len([m for m in snap.values["messages"] if m["role"] == "user"]) == 1 + QUESTIONS
+    assert not any(b.label == "用腳本完成訪談" for b in at.button)
+
+
+# ---------------------------------------------------------------- 紅旗用途：訪談提早結束
+def test_red_purpose_ends_interview_after_the_first_answer():
+    s, seen = run_with("case2", g.initial_state("case2"), {})
+    assert [k for k, _ in seen] == ["consent", "purpose"]
+    assert order(s) == ["consent", "intent_router", "agent1_interview", "precheck", "refer_and_stop"]
+    assert s["risk_flag"] == "red" and s["final_status"] == "stopped" and "投資" in s["route_reason"]
+    assert s["completeness"] == 1 and s["debts"] == []
+    assert set(s["user_profile"]) == {*g.SYSTEM_PROFILE_KEYS, "purpose"}
+    asked = [m["text"] for m in s["messages"]]
+    assert not any(w in t for t in asked for w in ("月收入", "債務是哪一種", "年資", "遲繳"))
+    entry = next(e for e in s["audit_log"] if e["node"] == "agent1_interview")
+    assert entry["reason"] == "用途屬紅旗，其餘欄位無須蒐集"
+    assert not any(ch.isdigit() for ch in entry["reason"])
+    assert not plog.LOG                                             # 沒有任何工具或 A2A 呼叫
+
+
+def test_red_purpose_list_is_the_single_source(monkeypatch):
+    monkeypatch.setattr(g, "RED_PURPOSES", {"生活週轉"})             # 改清單 → 訪談與 precheck 一起跟著變
+    s, seen = run_with("case3", g.initial_state("case3"), {})
+    assert [k for k, _ in seen] == ["consent", "purpose"]
+    assert s["risk_flag"] == "red" and order(s)[-2:] == ["precheck", "refer_and_stop"]
+    assert not g.is_red_purpose("投資")
+
+
+@pytest.mark.parametrize("page", ["app.py", UI_PAGE])
+def test_complete_interview_ends_immediately_for_red_purpose(page):
+    at = _app()
+    at.selectbox[0].select("case2").run()
+    if page == UI_PAGE:
+        at.switch_page(UI_PAGE).run()
+    step = lambda: next(b for b in at.button if b.label in ("開始", "下一步"))
+    step().click().run()
+    _btn(at, "同意，不保存偏好").click().run()
+    step().click().run()
+    step().click().run()
+    _btn(at, "用腳本完成訪談").click().run()
+    snap, pending = _ui_state(at)
+    assert not at.exception and pending is None and snap.next == ("precheck",)
+    assert [e["node"] for e in snap.values["audit_log"]] == ["consent", "intent_router", "agent1_interview"]
+    step().click().run()
+    step().click().run()
+    assert _ui_state(at)[0].values["final_status"] == "stopped"

@@ -13,7 +13,8 @@
         36,
         60
       ],
-      "assumed_origination_fee": 5000
+      "assumed_origination_fee": 5000,
+      "employment_years": 4
     },
     "debts": [
       {
@@ -34,15 +35,12 @@
         "name": "信貸 C",
         "type": "loan",
         "principal": 250000,
-        "apr": "0.08"
+        "apr": "0.08",
+        "term": 36
       }
     ],
     "script": {
       "consent": "同意，不保存偏好",
-      "fields": {
-        "debts.2.term": "36",
-        "employment_years": "4"
-      },
       "occupation": "上班族",
       "adjust": "不調整",
       "confirm": "確認"
