@@ -776,3 +776,105 @@ def test_app_titles_and_small_start_end_nodes():
     for label in ("START", "END"):
         line = next(l for l in dot.splitlines() if f'label="{label}"' in l)
         assert "fixedsize=true" in line and "width=0.4" in line
+
+
+# ---------------------------------------------------------------- 兩個頁面（app.py 與 pages/user_interface.py）
+APP_FILE = str(g.FIXTURES.parent / "app.py")
+UI_PAGE = "pages/user_interface.py"
+
+
+def _app():
+    from streamlit.testing.v1 import AppTest
+    return AppTest.from_file(APP_FILE, default_timeout=120).run()
+
+
+def _btn(at, label):
+    return next(b for b in at.button if b.label.startswith(label))
+
+
+def _ui_state(at):
+    s = at.session_state
+    snap = s["graph"].get_state({"configurable": {"thread_id": s["thread_id"]}})
+    pending = [i.value for t in snap.tasks for i in t.interrupts]
+    return snap, (pending[0] if pending else None)
+
+
+def _walk_ui_page(at):
+    """只用使用者介面頁上的元件走完流程；回傳曾經等待回覆的節點。"""
+    asked = []
+    for _ in range(80):
+        assert not at.exception, [e.value for e in at.exception]
+        assert not at.title                                    # 沒有把主頁畫面帶進來
+        snap, pending = _ui_state(at)
+        if pending:
+            asked.append(pending["node"])
+            assert _btn(at, "下一步").disabled
+            before = len(snap.values.get("audit_log", []))
+            label = {"consent": "同意，不保存偏好", "agent4_a2a_client": "上班族", "user_confirm": "確認"}.get(pending["node"], "使用腳本回覆")
+            _btn(at, label).click().run()
+            assert len(_ui_state(at)[0].values.get("audit_log", [])) <= before + 1     # 逐步模式：最多前進一個節點
+            continue
+        step = next(b for b in at.button if b.label in ("開始", "下一步"))
+        if step.disabled:
+            return asked
+        step.click().run()
+    raise AssertionError("未走完")
+
+
+def test_ui_page_loads_directly_and_from_main_page():
+    from streamlit.testing.v1 import AppTest
+    direct = AppTest.from_file(str(g.FIXTURES.parent / UI_PAGE), default_timeout=120).run()
+    switched = _app().switch_page(UI_PAGE).run()
+    for at in (direct, switched):
+        assert not at.exception and not at.title
+        assert [s.value for s in at.subheader] == ["對話區"]
+        assert _btn(at, "開始") and _btn(at, "重新開始")
+    main = _app()
+    assert not main.exception and len(main.title) == 1
+
+
+def test_switching_while_waiting_for_reply_does_not_crash():
+    at = _app()
+    _btn(at, "下一步").click().run()                            # 停在 consent interrupt
+    at.switch_page(UI_PAGE).run()
+    assert not at.exception and len([b for b in at.button if b.label == "不同意"]) == 1
+
+
+def test_presenter_tools_are_collapsed_on_ui_page():
+    at = _app().switch_page(UI_PAGE).run()
+    _btn(at, "開始").click().run()
+    box = next(e for e in at.expander if e.label == "簡報者工具")
+    assert not box.proto.expanded
+    assert [b.label[:6] for b in box.button] == ["使用腳本回覆"]
+
+
+def test_ui_page_walks_case1_and_state_is_shared_with_main_page():
+    at = _app().switch_page(UI_PAGE).run()
+    asked = _walk_ui_page(at)
+    assert "agent4_a2a_client" in asked and asked[-1] == "user_confirm"
+    snap, _ = _ui_state(at)
+    assert snap.values["final_status"] == "confirmed"
+    thread, texts = at.session_state["thread_id"], [m["text"] for m in snap.values["messages"]]
+    at.switch_page("app.py").run()
+    assert not at.exception and at.session_state["thread_id"] == thread
+    assert [m["text"] for m in _ui_state(at)[0].values["messages"]] == texts
+    assert any("流程已結束" in s.value for s in at.success)
+    assert set(texts) <= {m.value for c in at.chat_message for m in c.markdown}
+
+
+def test_ui_page_walks_case3_and_case_selection_survives_page_switches():
+    at = _app()
+    at.selectbox[0].select("case3").run()
+    assert at.selectbox[0].key != "case_key"                    # 元件 key 在換頁時會被清掉，case_key 不可兼用
+    at.switch_page(UI_PAGE).run()
+    at.run()                                                    # 多 rerun 一次：下拉選單不在本頁，選擇仍須保留
+    _walk_ui_page(at)
+    snap, _ = _ui_state(at)
+    assert snap.values["final_status"] == "stopped" and "DBR" in snap.values["route_reason"]
+    at.switch_page("app.py").run()
+    assert at.selectbox[0].value == "case3" and at.session_state["case_key"] == "case3"
+    assert any("流程已停止" in e.value for e in at.error)
+    at.switch_page(UI_PAGE).run()
+    _btn(at, "重新開始").click().run()
+    at.switch_page("app.py").run()
+    assert at.selectbox[0].value == "case3" and any("尚未開始" in i.value for i in at.info)

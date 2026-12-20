@@ -1,0 +1,118 @@
+"""兩個 Streamlit 頁面共用：session_state 初始化、流程控制、對話區與回覆元件。
+
+這裡只定義函式與常數，匯入時不畫任何畫面。
+"""
+import uuid
+from contextlib import nullcontext
+
+import streamlit as st
+from langgraph.types import Command
+
+import graph as g
+import protocol_log as plog
+
+OCCUPATIONS = ("上班族", "自營業", "其他")            # 與 graph.normalize_occupation 的固定類別一致（啟動時檢查）
+assert all(g.normalize_occupation(o) == o for o in OCCUPATIONS)
+CONSENT_AGREE = [k for k in g.CONSENT_REPLIES if k != "同意"]   # 按鈕值直接取自 graph.py 的白名單
+CONSENT_DECLINE = "不同意"                                        # 不在白名單內 → 視為不同意
+CONFIRM_YES = "確認"
+assert CONFIRM_YES in g.CONFIRM_REPLIES                            # 按鈕值必須在 graph.py 的白名單內
+CONFIRM_NO = "不確認"
+
+S = st.session_state
+
+
+# =============================================================== 執行控制
+def restart():
+    """重新開始／切換案例／新 session：換新的 graph（含 MemorySaver）與 thread_id，並清空協定日誌。"""
+    S.graph = g.build_graph(step=True)
+    S.thread_id = f"demo-{uuid.uuid4().hex[:8]}"
+    S.started, S.auto, S.error = False, False, None
+    plog.reset()
+
+
+def init_state():
+    """每個頁面在畫面元件之前呼叫一次。
+
+    case_key 不可當元件的 key：切換頁面時 Streamlit 會清掉未顯示元件的值。主頁下拉選單另用 case_select。
+    """
+    if "graph" not in S:
+        S.case_key = list(g.CASES)[0]
+        restart()
+
+
+def cfg():
+    return {"configurable": {"thread_id": S.thread_id}}
+
+
+def snapshot():
+    snap = S.graph.get_state(cfg())
+    pending = [i.value for t in snap.tasks for i in t.interrupts]
+    return snap, (pending[0] if pending else None)
+
+
+def _run(fn):
+    try:
+        fn()
+    except Exception as e:                     # 展示用：不讓例外把畫面弄壞
+        S.error, S.auto = f"{type(e).__name__}: {e}", False
+
+
+def do_step():
+    if not S.started:
+        S.started = True
+        _run(lambda: S.graph.invoke(g.initial_state(S.case_key), cfg()))
+    else:
+        _run(lambda: S.graph.invoke(None, cfg()))
+
+
+def do_reply(value):
+    _run(lambda: S.graph.invoke(Command(resume=value), cfg()))
+
+
+def submit_free_text():
+    text = (S.get("free_text") or "").strip()
+    if text:
+        do_reply(text)
+
+
+# =============================================================== 對話區
+def render_chat(snap, pending):
+    box = st.container(height=420, border=True)
+    with box:
+        msgs = snap.values.get("messages", [])
+        if not msgs and not pending:
+            st.caption(g.CASES[S.case_key]["description"])
+        for m in msgs:
+            with st.chat_message("user" if m["role"] == "user" else "assistant"):
+                st.write(m["text"])
+        if pending:
+            with st.chat_message("assistant"):
+                st.write(pending["question"])
+                st.caption("（等待你的回覆）")
+    return pending
+
+
+def render_reply_controls(pending, presenter_expander=False):
+    """presenter_expander=True：「使用腳本回覆」收在預設收合的「簡報者工具」內。"""
+    if not pending:
+        return
+    with st.container():
+        if pending["kind"] == "consent":
+            cols = st.columns(len(CONSENT_AGREE) + 1)
+            for c, label in zip(cols, CONSENT_AGREE + [CONSENT_DECLINE]):
+                c.button(label, key=f"consent-{label}", on_click=do_reply, args=(label,), width="stretch")
+        elif pending["kind"] == "input_required":
+            st.caption("銀行 B 要求補充職業類別（只允許以下類別，原始輸入文字不會送出）")
+            cols = st.columns(len(OCCUPATIONS))
+            for c, label in zip(cols, OCCUPATIONS):
+                c.button(label, key=f"occ-{label}", on_click=do_reply, args=(label,), width="stretch")
+        elif pending["kind"] == "confirm":
+            cols = st.columns(2)
+            cols[0].button(CONFIRM_YES, key="confirm-yes", on_click=do_reply, args=(CONFIRM_YES,), type="primary", width="stretch")
+            cols[1].button(CONFIRM_NO, key="confirm-no", on_click=do_reply, args=(CONFIRM_NO,), width="stretch")
+        else:                                                       # 欄位追問、調整金額／期數：輸入框（空白無法送出）
+            st.chat_input("請輸入回覆…（空白無法送出）", key="free_text", on_submit=submit_free_text)
+        scripted = g.script_reply(S.case_key, pending)
+        with st.expander("簡報者工具") if presenter_expander else nullcontext():
+            st.button(f"使用腳本回覆：「{scripted}」", key="script-reply", on_click=do_reply, args=(scripted,))

@@ -6,28 +6,18 @@
 import inspect
 import json
 import time
-import uuid
 
 import streamlit as st
-from langgraph.types import Command
 
 import graph as g
 import protocol_log as plog
-
-import pages
+from ui_common import (S, do_step, init_state, render_chat, render_reply_controls, restart, snapshot)
 
 st.set_page_config(page_title="債務整合決策支援系統（系統展示）",
                    layout="wide",
                    initial_sidebar_state="collapsed")
 
 START, END = "__start__", "__end__"
-OCCUPATIONS = ("上班族", "自營業", "其他")            # 與 graph.normalize_occupation 的固定類別一致（啟動時檢查）
-assert all(g.normalize_occupation(o) == o for o in OCCUPATIONS)
-CONSENT_AGREE = [k for k in g.CONSENT_REPLIES if k != "同意"]   # 按鈕值直接取自 graph.py 的白名單
-CONSENT_DECLINE = "不同意"                                        # 不在白名單內 → 視為不同意
-CONFIRM_YES = "確認"
-assert CONFIRM_YES in g.CONFIRM_REPLIES                            # 按鈕值必須在 graph.py 的白名單內
-CONFIRM_NO = "不確認"
 
 # 路由函式 → 流程圖上菱形（判斷點）的標籤；菱形本身由 graph.CONDITIONAL 產生
 ROUTER_LABEL = {
@@ -38,66 +28,22 @@ ROUTER_LABEL = {
 
 C_WAIT, C_LAST, C_DONE, C_STOP = "#FFB74D", "#4FC3F7", "#C8E6C9", "#FFCDD2"
 C_MCP, C_A2A, C_A2A_INTERNAL = "#C9A227", "#7E57C2", "#B39DDB"
-S = st.session_state
 
 
-# =============================================================== 執行控制
-def restart():
-    """重新開始／切換案例／新 session：換新的 graph（含 MemorySaver）與 thread_id，並清空協定日誌。"""
-    S.graph = g.build_graph(step=True)
-    S.thread_id = f"demo-{uuid.uuid4().hex[:8]}"
-    S.started, S.auto, S.error = False, False, None
-    plog.reset()
-
-
-def cfg():
-    return {"configurable": {"thread_id": S.thread_id}}
-
-
-def snapshot():
-    snap = S.graph.get_state(cfg())
-    pending = [i.value for t in snap.tasks for i in t.interrupts]
-    return snap, (pending[0] if pending else None)
-
-
-def _run(fn):
-    try:
-        fn()
-    except Exception as e:                     # 展示用：不讓例外把畫面弄壞
-        S.error, S.auto = f"{type(e).__name__}: {e}", False
-
-
-def do_step():
-    if not S.started:
-        S.started = True
-        _run(lambda: S.graph.invoke(g.initial_state(S.case_key), cfg()))
-    else:
-        _run(lambda: S.graph.invoke(None, cfg()))
-
-
-def do_reply(value):
-    _run(lambda: S.graph.invoke(Command(resume=value), cfg()))
-
-
+# =============================================================== 執行控制（共用部分在 ui_common.py）
 def toggle_auto():
     S.auto = not S.auto
 
 
-def submit_free_text():
-    text = (S.get("free_text") or "").strip()
-    if text:
-        do_reply(text)
-
-
-if "graph" not in S:
-    S.case_key = list(g.CASES)[0]
+def change_case():
+    S.case_key = S.case_select
     restart()
 
 
+init_state()
 
 if st.button("切換至使用者介面"):
     st.switch_page("pages/user_interface.py")
-
 
 
 # =============================================================== 流程圖（由 graph.FIXED / CONDITIONAL 產生）
@@ -239,45 +185,6 @@ def render_status(snap, pending, done):
     return executed
 
 
-def render_chat(snap, pending):
-    box = st.container(height=420, border=True)
-    with box:
-        msgs = snap.values.get("messages", [])
-        if not msgs and not pending:
-            st.caption(g.CASES[S.case_key]["description"])
-        for m in msgs:
-            with st.chat_message("user" if m["role"] == "user" else "assistant"):
-                st.write(m["text"])
-        if pending:
-            with st.chat_message("assistant"):
-                st.write(pending["question"])
-                st.caption("（等待你的回覆）")
-    return pending
-
-
-def render_reply_controls(pending):
-    if not pending:
-        return
-    with st.container():
-        if pending["kind"] == "consent":
-            cols = st.columns(len(CONSENT_AGREE) + 1)
-            for c, label in zip(cols, CONSENT_AGREE + [CONSENT_DECLINE]):
-                c.button(label, key=f"consent-{label}", on_click=do_reply, args=(label,), width="stretch")
-        elif pending["kind"] == "input_required":
-            st.caption("銀行 B 要求補充職業類別（只允許以下類別，原始輸入文字不會送出）")
-            cols = st.columns(len(OCCUPATIONS))
-            for c, label in zip(cols, OCCUPATIONS):
-                c.button(label, key=f"occ-{label}", on_click=do_reply, args=(label,), width="stretch")
-        elif pending["kind"] == "confirm":
-            cols = st.columns(2)
-            cols[0].button(CONFIRM_YES, key="confirm-yes", on_click=do_reply, args=(CONFIRM_YES,), type="primary", width="stretch")
-            cols[1].button(CONFIRM_NO, key="confirm-no", on_click=do_reply, args=(CONFIRM_NO,), width="stretch")
-        else:                                                       # 欄位追問、調整金額／期數：輸入框（空白無法送出）
-            st.chat_input("請輸入回覆…（空白無法送出）", key="free_text", on_submit=submit_free_text)
-        scripted = g.script_reply(S.case_key, pending)
-        st.button(f"使用腳本回覆：「{scripted}」", key="script-reply", on_click=do_reply, args=(scripted,))
-
-
 def render_log():
     st.subheader("協定日誌")
     st.caption("示範用，正式環境僅記雜湊。銀行報價與所有 A2A／MCP 內容均為**示範資料**（模擬）。最新的在最上面。")
@@ -371,7 +278,9 @@ snap, pending = snapshot()
 done = S.started and not snap.next
 
 top = st.columns([3, 1.2, 1.2, 1.2])
-top[0].selectbox("案例", list(g.CASES), format_func=lambda k: g.CASES[k]["title"], key="case_key", on_change=restart)
+if "case_select" not in S:                     # 首次顯示或從其他頁面切回來
+    S.case_select = S.case_key
+top[0].selectbox("案例", list(g.CASES), format_func=lambda k: g.CASES[k]["title"], key="case_select", on_change=change_case)
 top[1].button("下一步", on_click=do_step, disabled=bool(pending) or done, width="stretch", type="primary")
 top[2].button("⏸ 暫停自動播放" if S.auto else "▶ 自動播放", on_click=toggle_auto, disabled=done, width="stretch")
 top[3].button("重新開始", on_click=restart, width="stretch")
