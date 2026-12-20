@@ -1,4 +1,4 @@
-"""兩個 Streamlit 頁面共用：session_state 初始化、流程控制、對話區與回覆元件。
+"""兩個 Streamlit 頁面共用：session_state 初始化、流程控制、對話區、回覆元件與報告。
 
 這裡只定義函式與常數，匯入時不畫任何畫面。
 """
@@ -148,3 +148,30 @@ def render_reply_controls(pending, presenter_expander=False):
                 st.button(f"使用腳本回覆：「{scripted}」", key="script-reply", on_click=do_reply, args=(scripted,))
                 if _scripted_interview_question(pending):
                     st.button("用腳本完成訪談", key="script-interview", on_click=complete_interview)
+
+
+# =============================================================== 報告
+def render_report(snap, require_compliance=False):
+    """require_compliance=True：合規審核通過後才顯示（使用者介面頁）。"""
+    v = snap.values
+    if require_compliance and not v.get("compliance", {}).get("passed"):
+        return
+    status = v.get("final_status")
+    if not v.get("report") and status != "stopped":
+        return
+    st.divider()
+    st.header("報告")
+    if v.get("report"):
+        st.warning("本報告所有銀行報價均為**示範資料**，並非真實銀行利率；系統不核貸、不代為送件。")
+    if status == "stopped":
+        st.error(f"🛑 **流程已停止，未推薦任何方案。** 停止原因：{v.get('route_reason') or '重試次數超過上限'}")
+        if v.get("report"):
+            st.caption("以下報告未通過審核，未交付。")
+    elif status == "confirmed":
+        st.success("✅ 使用者已確認，報告已交付（示範）。")
+    elif status == "not_confirmed":
+        st.warning("使用者未確認：報告不標示為已交付。")
+    elif v.get("report"):
+        st.info("報告草稿：尚待合規審核與使用者確認。")
+    if v.get("report"):
+        st.markdown(v["report"]["markdown"])

@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))     # 必須�
 
 import streamlit as st
 
-from ui_common import S, do_step, init_state, render_chat, render_reply_controls, restart, snapshot
+from ui_common import S, do_step, init_state, render_chat, render_reply_controls, render_report, restart, snapshot
 
 st.set_page_config(
     page_title="User Interface | Agentic AI",
@@ -43,7 +43,9 @@ with center_col:
     render_chat(snap, pending)
     render_reply_controls(pending, presenter_expander=True)
     if done:
-        st.info("流程已結束。可按「重新開始」，或返回系統展示頁面查看報告。")
+        st.info("流程已結束。可按「重新開始」。")
 
     if S.error:
         st.error(f"執行時發生例外：{S.error}")
+
+render_report(snap, require_compliance=True)     # 放在置中欄之外，使用整頁寬度

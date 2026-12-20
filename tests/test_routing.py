@@ -1040,3 +1040,70 @@ def test_complete_interview_ends_immediately_for_red_purpose(page):
     step().click().run()
     step().click().run()
     assert _ui_state(at)[0].values["final_status"] == "stopped"
+
+
+# ---------------------------------------------------------------- 對話字樣與兩頁的報告
+def _chat_texts(state):
+    return [m["text"] for m in state["messages"] if m["role"] == "assistant"]
+
+
+@pytest.mark.parametrize("case,overrides", [("case1", None), ("case2", None), ("case3", None),
+                                            ("case1", {"consent": "不同意"}), ("case1", {"user_confirm": "不確認"})])
+def test_chat_messages_have_no_demo_or_script_wording(case, overrides):
+    s = g.run_scripted(g.build_graph(), case, overrides=overrides)
+    assert not [t for t in _chat_texts(s) if "示範" in t or "腳本" in t]
+    if not overrides:
+        assert s["audit_log"][1]["node"] == "intent_router" and "腳本" in s["audit_log"][1]["reason"]
+    if s.get("report"):
+        md = s["report"]["markdown"]
+        assert "示範資料" in md and "免責聲明" in md and s["validation"]["passed"] and s["compliance"]["passed"]
+
+
+def _shows_report(at):
+    return "報告" in [h.value for h in at.header] and any("免責聲明" in m.value for m in at.markdown)
+
+
+def _step_through(at, on_each=lambda at: None):
+    for _ in range(200):
+        assert not at.exception, [e.value for e in at.exception]
+        on_each(at)
+        _, pending = _ui_state(at)
+        if pending:
+            label = {"consent": "同意，不保存偏好", "agent4_a2a_client": "上班族", "user_confirm": "確認"}.get(pending["node"], "使用腳本回覆")
+            if pending["node"] == "agent1_interview":
+                label = "用腳本完成訪談"
+            _btn(at, label).click().run()
+            continue
+        step = next(b for b in at.button if b.label in ("開始", "下一步"))
+        if step.disabled:
+            return at
+        step.click().run()
+    raise AssertionError("未走完")
+
+
+def test_ui_page_shows_report_only_after_compliance_passes():
+    seen = []
+
+    def check(at):
+        passed = bool(_ui_state(at)[0].values.get("compliance", {}).get("passed"))
+        assert _shows_report(at) == passed
+        seen.append(("compliance" in _ui_state(at)[0].values, passed, "report" in _ui_state(at)[0].values))
+
+    at = _step_through(_app().switch_page(UI_PAGE).run(), check)
+    assert (False, False, True) in seen                       # 報告已產生、尚未合規 → 不顯示
+    assert _shows_report(at) and any(p for _, p, _ in seen)
+    assert any("示範資料" in w.value for w in at.warning)
+    at.switch_page("app.py").run()
+    assert _shows_report(at)                                  # 主頁照常顯示
+
+
+def test_ui_page_never_shows_a_report_that_failed_compliance(monkeypatch):
+    monkeypatch.setattr(g, "WORDING_BLACKLIST", ["維持現況"])
+
+    def check(at):
+        assert not _shows_report(at)
+
+    at = _step_through(_app().switch_page(UI_PAGE).run(), check)
+    assert _ui_state(at)[0].values["final_status"] == "stopped"
+    at.switch_page("app.py").run()
+    assert _shows_report(at)                                  # 主頁仍顯示未交付的草稿與停止原因

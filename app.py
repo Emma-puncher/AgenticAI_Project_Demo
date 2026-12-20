@@ -11,7 +11,7 @@ import streamlit as st
 
 import graph as g
 import protocol_log as plog
-from ui_common import (S, do_step, init_state, render_chat, render_reply_controls, restart, snapshot)
+from ui_common import (S, do_step, init_state, render_chat, render_reply_controls, render_report, restart, snapshot)
 
 st.set_page_config(page_title="債務整合決策支援系統（系統展示）",
                    layout="wide",
@@ -237,7 +237,7 @@ def render_state(snap):
 
 def render_audit(snap):
     st.subheader("audit_log")
-    st.caption("只能附加；每個節點一筆，不記錄原始財務數字。")
+    st.caption("只能附加；節點每執行一次記一筆（訪談每題一筆），不記錄原始財務數字。")
     rows = [{"節點": e["node"], "事件": e["event"], "結果": e["result"], "原因": e["reason"],
              "工具／calc_version": "、".join(f'{t["tool"]}' + (f'@{t["calc_version"]}' if t["calc_version"] else "")
                                           for t in e["tools"]) or "—"} for e in snap.values.get("audit_log", [])]
@@ -245,29 +245,6 @@ def render_audit(snap):
         st.table(rows)          # st.table 會換行，內容完整顯示（st.dataframe 會截斷）
     else:
         st.caption("尚無紀錄。")
-
-
-def render_report(snap, done):
-    v = snap.values
-    status = v.get("final_status")
-    if not v.get("report") and status != "stopped":
-        return
-    st.divider()
-    st.header("報告")
-    if v.get("report"):
-        st.warning("本報告所有銀行報價均為**示範資料**，並非真實銀行利率；系統不核貸、不代為送件。")
-    if status == "stopped":
-        st.error(f"🛑 **流程已停止，未推薦任何方案。** 停止原因：{v.get('route_reason') or '重試次數超過上限'}")
-        if v.get("report"):
-            st.caption("以下報告未通過審核，未交付。")
-    elif status == "confirmed":
-        st.success("✅ 使用者已確認，報告已交付（示範）。")
-    elif status == "not_confirmed":
-        st.warning("使用者未確認：報告不標示為已交付。")
-    elif v.get("report"):
-        st.info("報告草稿：尚待合規審核與使用者確認。")
-    if v.get("report"):
-        st.markdown(v["report"]["markdown"])
 
 
 # =============================================================== 版面
@@ -315,7 +292,7 @@ with low_l:
 with low_r:
     render_state(snap)
 render_audit(snap)
-render_report(snap, done)
+render_report(snap)
 
 # 自動播放：遇到 interrupt 或流程結束就停；否則每隔一小段時間走一步
 if S.auto and not pending and not done and not S.error:

@@ -196,8 +196,7 @@ def consent(state):
 def intent_router(state):
     # 展示版不串 LLM：intent 固定為 full_report
     return {"intent": "full_report",
-            "messages": [{"role": "assistant", "text": "（意圖辨識，腳本）需求判定為完整報告。"}],
-            "audit_log": _audit("intent_router", "route", "intent=full_report", "展示版固定為完整報告")}
+            "audit_log": _audit("intent_router", "route", "intent=full_report", "意圖辨識以腳本模擬：展示版固定為完整報告")}
 
 
 _NUM = r"[0-9]{1,12}(?:\.[0-9]{1,6})?"      # 位數有上限，避免超長數字
@@ -506,7 +505,7 @@ def agent4_a2a_client(state):
             "product_candidates": candidates, "retry_counts": counts, "route_reason": reason,
             "user_profile": {**p, "occupation_category": category},
             "messages": [{"role": "assistant", "text": task["question"]}, {"role": "user", "text": answer},
-                         {"role": "assistant", "text": f"Agent 4 回傳 {len(candidates)} 個候選產品（示範資料）。"}],
+                         {"role": "assistant", "text": f"Agent 4 回傳 {len(candidates)} 個候選產品。"}],
             "audit_log": _audit("agent4_a2a_client", "a2a_receive", f"a2a_task=COMPLETED, candidates={len(candidates)}",
                                 "INPUT_REQUIRED 補件後以同一 taskId 回覆")}
 
@@ -667,7 +666,7 @@ def user_confirm(state):
 def refer_and_stop(state):
     reason = state.get("route_reason") or "流程因重試次數超過上限而停止"
     return {"final_status": "stopped",
-            "messages": [{"role": "assistant", "text": f"停止推薦：{reason}。建議諮詢專業的債務協商或財務諮詢窗口（示範）。"}],
+            "messages": [{"role": "assistant", "text": f"停止推薦：{reason}。建議諮詢專業的債務協商或財務諮詢窗口。"}],
             "audit_log": _audit("refer_and_stop", "stop", "final_status=stopped", "流程停止並轉介")}
 
 

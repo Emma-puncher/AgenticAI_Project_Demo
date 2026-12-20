@@ -46,9 +46,9 @@
 
 ```
 app.py                  # Streamlit 展示介面（主頁）
-ui_common.py            # 兩個頁面共用的流程控制、對話區與回覆元件
+ui_common.py            # 兩個頁面共用的流程控制、對話區、回覆元件與報告
 pages/
-  user_interface.py     # 使用者介面頁：只有對話與流程控制，與主頁共用 session_state
+  user_interface.py     # 使用者介面頁：對話、流程控制與報告（合規通過後顯示），與主頁共用 session_state
 graph.py                # State、節點、路由函式、build_graph()
 calc.py                 # 貸款試算（真實計算）
 protocol_log.py         # call_mcp_tool()、記錄 A2A 訊息
